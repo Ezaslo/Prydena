@@ -76,7 +76,7 @@ const workspaceSpec = {
     WEBUI_ADMIN_EMAIL: 'admin@prydena.local',
     WEBUI_ADMIN_PASSWORD: 'motdepasse-long',
   },
-  defaultModel: 'qwen2.5:0.5b',
+  defaultModel: 'lfm3:1.7b',
   webuiUrl: '',
 };
 
@@ -223,7 +223,7 @@ test('Deployment OpenWebUI durci et secrets hors du manifeste', () => {
     memoryRequest: '768Mi',
     memoryLimit: '3Gi',
     dataSizeLimit: '2Gi',
-    defaultModel: 'qwen2.5:0.5b',
+    defaultModel: 'lfm3:1.7b',
   });
 
   const pod = deployment.spec.template.spec;
@@ -349,7 +349,7 @@ test('listManagedSessionIds ignore les namespaces non Prydena', async () => {
 test('checkOllama verifie la disponibilite et le modele', async () => {
   const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ models: [{ name: 'qwen2.5:0.5b' }] }));
+    res.end(JSON.stringify({ models: [{ name: 'lfm3:1.7b' }] }));
   });
 
   await new Promise((resolve) =>
@@ -360,7 +360,7 @@ test('checkOllama verifie la disponibilite et le modele', async () => {
 
   try {
     await kubernetes.checkOllama(url);
-    await kubernetes.checkOllama(url, 'qwen2.5:0.5b');
+    await kubernetes.checkOllama(url, 'lfm3:1.7b');
     await assert.rejects(
       kubernetes.checkOllama(url, 'llama3.2:1b'),
       /absent/

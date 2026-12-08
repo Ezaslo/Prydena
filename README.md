@@ -20,7 +20,7 @@ flowchart LR
 - **Provisionnement direct** par l'API Kubernetes depuis le backend (`web/src/services/kubernetes.service.js`, sans dépendance, sans Terraform).
 - **Destruction** = suppression du namespace (idempotente). Au démarrage, les namespaces sans session active sont supprimés (réconciliation).
 - **Réseau** : entrée = uniquement le namespace de Prydena ; sortie = DNS du cluster + Ollama. Rien d'autre.
-- **IA locale** : les pods joignent Ollama via `PRYDENA_OLLAMA_URL`. Pas de GPU dans les pods ; une seule carte partagée, donc petits modèles (`qwen2.5:0.5b` par défaut).
+- **IA locale** : les pods joignent Ollama via `PRYDENA_OLLAMA_URL`. Pas de GPU dans les pods ; une seule carte partagée, donc petits modèles (`lfm3:1.7b` par défaut, modifiable par `PRYDENA_OLLAMA_MODEL`).
 - **Stockage OpenWebUI éphémère** (`emptyDir`) : tout disparaît à la destruction.
 - **Readiness** : pod OpenWebUI prêt **et** Ollama joignable avec le modèle attendu, dans une fenêtre de 15 minutes. Le TTL de 1/2/3 h ne démarre qu'à `ready`.
 
@@ -28,7 +28,7 @@ flowchart LR
 
 - Un cluster Kubernetes dont le CNI **applique les NetworkPolicy** (Calico, Cilium…). Flannel seul ne le fait pas : sans cela, l'isolation réseau n'existe pas.
 - PostgreSQL accessible depuis le cluster (`DATABASE_URL`).
-- Un PC avec Ollama : `OLLAMA_HOST=0.0.0.0`, modèle téléchargé (`ollama pull qwen2.5:0.5b`), pare-feu limité aux nœuds du cluster.
+- Un PC avec Ollama : `OLLAMA_HOST=0.0.0.0`, modèle téléchargé (`ollama pull lfm3:1.7b`), `OLLAMA_NUM_PARALLEL=3` pour 3 utilisateurs en parallèle, pare-feu limité aux nœuds du cluster. Licence de LFM3 : LFM Open License v1.0, à vérifier sur la fiche officielle avant un usage commercial.
 - Node.js 24 pour le développement, Docker pour construire l'image.
 
 ## Déploiement dans le cluster

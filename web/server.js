@@ -372,9 +372,10 @@ async function withSerializedDestroy(
   }
 }
 
+// Le modele servi par Ollama se change par PRYDENA_OLLAMA_MODEL,
+// sans toucher au code (comparaison de modeles).
 const AI_PULL_MAP = {
-  'qwen-mini': 'qwen2.5:0.5b',
-  'llama3-1b': 'llama3.2:1b'
+  default: config.workspace.ollamaModel
 };
 
 const AUTH_MODES = new Set([
@@ -389,7 +390,7 @@ const INSTANCE_TYPES = new Set([
 ]);
 
 const DEFAULT_DEPLOYMENT_CONFIG = Object.freeze({
-  aiChoice: 'qwen-mini',
+  aiChoice: 'default',
 
   individualInstanceType:
     DEFAULT_INSTANCE_TYPE,

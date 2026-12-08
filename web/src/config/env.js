@@ -335,14 +335,14 @@ const config = {
     aiChoice: readEnv(
       'PRYDENA_AI_CHOICE',
       null,
-      'qwen-mini'
+      'default'
     ),
 
     // Modele Ollama attendu sur le PC local.
     ollamaModel: readEnv(
       'PRYDENA_OLLAMA_MODEL',
       null,
-      'qwen2.5:0.5b'
+      'lfm3:1.7b'
     ),
 
     owuiEmail: readEnv(
