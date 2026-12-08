@@ -44,49 +44,10 @@ yarn-debug.log*
 yarn-error.log*
 
 # =========================
-# Terraform
+# Donnees locales Prydena
 # =========================
-**/.terraform/
-
-*.tfstate
-*.tfstate.*
-*.tfplan
-
-crash.log
-crash.*.log
-
-override.tf
-override.tf.json
-*_override.tf
-*_override.tf.json
-
-.terraform.tfstate.lock.info
-
-# KEEP Terraform provider lockfiles committed
-# Do NOT ignore .terraform.lock.hcl
-
-# =========================
-# Prydena Terraform sessions
-# =========================
-web/terraform-sessions/
-terraform-sessions/
-
-# Temporary/generated Terraform variable files
-*.auto.tfvars
-*.auto.tfvars.json
-
-# Uncomment only if you store secrets in tfvars
-# *.tfvars
-# *.tfvars.json
-
-# =========================
-# OpenStack credentials
-# =========================
-openrc
-openrc.*
-*-openrc.sh
-clouds.yaml
-secure.yaml
+web/data/
+data/
 
 # =========================
 # PostgreSQL / database dumps

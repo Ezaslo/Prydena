@@ -1,0 +1,54 @@
+# Namespace de Prydena, ServiceAccount et droits minimaux.
+#
+# Prydena cree un namespace par workspace (ws-<id de session>) puis y place
+# Secret, ResourceQuota, NetworkPolicy, Service et Deployment. La destruction
+# supprime le namespace : le controleur de Kubernetes supprime tout son contenu,
+# Prydena n'a donc besoin du droit "delete" que sur les namespaces.
+#
+# Limite connue : RBAC ne sait pas restreindre "create" a des namespaces qui
+# n'existent pas encore. Ce ClusterRole permet donc de creer ces ressources
+# dans n'importe quel namespace ; a durcir au besoin avec une politique
+# d'admission (ValidatingAdmissionPolicy / Kyverno) limitee au prefixe "ws-".
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: prydena
+  labels:
+    kubernetes.io/metadata.name: prydena
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: prydena
+  namespace: prydena
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: prydena-workspaces
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["create", "get", "list", "delete"]
+  - apiGroups: [""]
+    resources: ["secrets", "resourcequotas", "services"]
+    verbs: ["create"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["create"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["create", "get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: prydena-workspaces
+subjects:
+  - kind: ServiceAccount
+    name: prydena
+    namespace: prydena
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: prydena-workspaces

@@ -1,5 +1,4 @@
 const path = require('path');
-const { spawnSync } = require('child_process');
 
 require('dotenv').config({
   path: path.join(__dirname, '..', '..', '..', '.env'),
@@ -90,42 +89,6 @@ function loadMfaEncryptionKey() {
   return key;
 }
 
-function resolveTerraformBinary() {
-  const configuredBinary = (
-    process.env.TERRAFORM_BIN || ''
-  ).trim();
-
-  if (configuredBinary) {
-    return configuredBinary;
-  }
-
-  const candidates = [
-    'terraform',
-    'terraform.exe',
-  ];
-
-  for (const candidate of candidates) {
-    try {
-      const result = spawnSync(
-        candidate,
-        ['version'],
-        {
-          shell: false,
-          stdio: 'ignore',
-        }
-      );
-
-      if (result.status === 0) {
-        return candidate;
-      }
-    } catch (_) {
-      // Le candidat suivant sera testé.
-    }
-  }
-
-  return null;
-}
-
 const port = parseBoundedInteger(
   process.env.PORT,
   'PORT',
@@ -142,11 +105,45 @@ const proxyPort = parseBoundedInteger(
   port + 1
 );
 
-const terraformDirectory = path.resolve(
-  __dirname,
-  '..',
-  '..',
-  'terraform'
+// Dossier des donnees locales de l'application (fichier d'etat).
+const dataDirectory = path.resolve(
+  process.env.PRYDENA_DATA_DIR ||
+    path.join(__dirname, '..', '..', 'data')
+);
+
+function deriveOllamaCidr(ollamaUrl, explicitCidr) {
+  if (explicitCidr) {
+    return explicitCidr;
+  }
+
+  try {
+    const hostname = new URL(ollamaUrl).hostname;
+
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(hostname)) {
+      return `${hostname}/32`;
+    }
+  } catch (_) {
+    // URL invalide : validee plus tard au deploiement.
+  }
+
+  return '';
+}
+
+function deriveOllamaPort(ollamaUrl) {
+  try {
+    const url = new URL(ollamaUrl);
+    return Number(url.port) || (url.protocol === 'https:' ? 443 : 80);
+  } catch (_) {
+    return 11434;
+  }
+}
+
+const ollamaUrl = normalizeBaseUrl(
+  readEnv(
+    'PRYDENA_OLLAMA_URL',
+    null,
+    ''
+  )
 );
 
 const adminToken = readEnv(
@@ -191,13 +188,10 @@ const config = {
 
   proxyBaseUrl,
 
-  terraform: {
-    binary: resolveTerraformBinary(),
-    directory: terraformDirectory,
-  },
+  dataDirectory,
 
   stateFile: path.join(
-    terraformDirectory,
+    dataDirectory,
     '.prydena-state.json'
   ),
 
@@ -269,128 +263,91 @@ const config = {
       ).toLowerCase() === 'true',
   },
 
-  openstack: {
-    authType: (
-      process.env.OS_AUTH_TYPE ||
-      'v3applicationcredential'
-    ).trim(),
+  kubernetes: {
+    // Vide : l'API est deduite de KUBERNETES_SERVICE_HOST (pod dans le cluster).
+    apiUrl: readEnv('PRYDENA_KUBE_API_URL'),
 
-    authUrl: (
-      process.env.OS_AUTH_URL ||
-      'https://api.pub1.infomaniak.cloud/identity/v3'
-    ).trim(),
+    // Vide : jeton du ServiceAccount monte dans le pod.
+    token: readEnv('PRYDENA_KUBE_TOKEN'),
 
-    applicationCredentialId: (
-      process.env.OS_APPLICATION_CREDENTIAL_ID ||
-      ''
-    ).trim(),
-
-    applicationCredentialSecret: (
-      process.env.OS_APPLICATION_CREDENTIAL_SECRET ||
-      ''
-    ).trim(),
-
-    identityApiVersion: (
-      process.env.OS_IDENTITY_API_VERSION ||
-      '3'
-    ).trim(),
-
-    interface: (
-      process.env.OS_INTERFACE ||
-      'public'
-    ).trim(),
-
-    region: (
-      process.env.OS_REGION_NAME ||
-      'dc4-a'
-    ).trim(),
-  },
-
-  workerPki: {
-    opensslBinary: (
-      process.env.PRYDENA_OPENSSL_BIN ||
-      'openssl'
-    ).trim(),
-
-    serverCaKeyPath: (
-      process.env.PRYDENA_WORKER_SERVER_CA_KEY ||
-      ''
-    ).trim(),
-
-    serverCaCertPath: (
-      process.env.PRYDENA_WORKER_SERVER_CA_CERT ||
-      ''
-    ).trim(),
-
-    clientCaCertPath: (
-      process.env.PRYDENA_BACKEND_CLIENT_CA_CERT ||
-      ''
-    ).trim(),
-
-    backendClientCertPath: (
-      process.env.PRYDENA_BACKEND_CLIENT_CERT ||
-      ''
-    ).trim(),
-
-    backendClientKeyPath: (
-      process.env.PRYDENA_BACKEND_CLIENT_KEY ||
-      ''
-    ).trim(),
-  },
-  workspace: {
-    // Profil GPU golden Prydena.
-    instanceType: (
-      process.env.PRYDENA_GPU_FLAVOR ||
-      'nvl4-a16-ram32-disk80-perf2'
-    ).trim(),
-
-    // Choix logique envoyé à Terraform.
-    aiChoice: (
-      process.env.PRYDENA_AI_CHOICE ||
-      'qwen-mini'
-    ).trim(),
-
-    // Modèle Ollama CPU réel.
-    ollamaModel: (
-      process.env.PRYDENA_OLLAMA_MODEL ||
-      'qwen2.5:0.5b'
-    ).trim(),
-
-    imageName: (
-      process.env.PRYDENA_IMAGE_NAME ||
-      'prydena-gpu-golden-final-2026-09-15'
-    ).trim(),
-
-    networkName: (
-      process.env.PRYDENA_NETWORK_NAME ||
-      'ext-net1'
-    ).trim(),
-
-    rootVolumeSizeGb: parseBoundedInteger(
-      process.env.PRYDENA_ROOT_VOLUME_GB,
-      'PRYDENA_ROOT_VOLUME_GB',
-      30,
-      500,
-      80
+    tokenPath: readEnv(
+      'PRYDENA_KUBE_TOKEN_PATH',
+      null,
+      '/var/run/secrets/kubernetes.io/serviceaccount/token'
     ),
 
-    allowedCidr: (
-      process.env.TF_VAR_allowed_cidr ||
-      ''
-    ).trim(),
+    caPath: readEnv(
+      'PRYDENA_KUBE_CA_PATH',
+      null,
+      '/var/run/secrets/kubernetes.io/serviceaccount/ca.crt'
+    ),
 
-    sshKeypairName: (
-      process.env.PRYDENA_SSH_KEYPAIR_NAME ||
-      ''
-    ).trim(),
+    // Namespace dans lequel tourne Prydena (autorise en entree des workspaces).
+    prydenaNamespace: readEnv(
+      'PRYDENA_NAMESPACE',
+      null,
+      'prydena'
+    ),
 
-    sshAdminCidr: (
-      process.env.PRYDENA_SSH_ADMIN_CIDR ||
-      ''
-    ).trim(),
+    clusterDomain: readEnv(
+      'PRYDENA_CLUSTER_DOMAIN',
+      null,
+      'cluster.local'
+    ),
+
+    requestTimeoutMs: parseBoundedInteger(
+      process.env.PRYDENA_KUBE_TIMEOUT_MS,
+      'PRYDENA_KUBE_TIMEOUT_MS',
+      1000,
+      120000,
+      15000
+    ),
+
+    openWebUiImage: readEnv(
+      'PRYDENA_OPENWEBUI_IMAGE',
+      null,
+      'ghcr.io/open-webui/open-webui:v0.8.12'
+    ),
+
+    ollamaUrl,
+    ollamaCidr: deriveOllamaCidr(
+      ollamaUrl,
+      readEnv('PRYDENA_OLLAMA_CIDR')
+    ),
+    ollamaPort: deriveOllamaPort(ollamaUrl),
+
+    cpuRequest: readEnv('PRYDENA_WS_CPU_REQUEST', null, '250m'),
+    cpuLimit: readEnv('PRYDENA_WS_CPU_LIMIT', null, '2'),
+    memoryRequest: readEnv('PRYDENA_WS_MEMORY_REQUEST', null, '768Mi'),
+    memoryLimit: readEnv('PRYDENA_WS_MEMORY_LIMIT', null, '3Gi'),
+    dataSizeLimit: readEnv('PRYDENA_WS_DATA_LIMIT', null, '2Gi'),
+  },
+
+  workspace: {
+    // Etiquette de facturation / de profil d'une session.
+    instanceType: readEnv(
+      'PRYDENA_WORKSPACE_FLAVOR',
+      null,
+      'k8s-openwebui'
+    ),
+
+    // Choix logique du modele.
+    aiChoice: readEnv(
+      'PRYDENA_AI_CHOICE',
+      null,
+      'qwen-mini'
+    ),
+
+    // Modele Ollama attendu sur le PC local.
+    ollamaModel: readEnv(
+      'PRYDENA_OLLAMA_MODEL',
+      null,
+      'qwen2.5:0.5b'
+    ),
 
     owuiEmail: readEnv(
       'PRYDENA_OWUI_EMAIL',
+      null,
       'admin@prydena.local'
     ),
   },

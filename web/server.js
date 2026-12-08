@@ -8,7 +8,7 @@ const path = require('path');
 const http = require('http');
 const https = require('https');
 const crypto = require('crypto');
-const openstackService = require('./src/services/openstack.service');
+const kubernetesService = require('./src/services/kubernetes.service');
 const { AsyncLocalStorage } = require('async_hooks');
 const database = require('./src/database/database');
 const healthRoutes = require('./src/routes/health.routes');
@@ -28,9 +28,6 @@ const config = require('./src/config/env');
 const sessionRepository = require(
   './src/repositories/session.repository'
 );
-const terraformService = require(
-  './src/services/terraform.service'
-);
 const authRoutes = require(
   './src/routes/auth.routes'
 );
@@ -43,9 +40,6 @@ const invitationRoutes = require(
 const sessionRoutes = require(
   './src/routes/session.routes'
 );
-const internalWorkerRoutes = require(
-  './src/routes/internal-worker.routes'
-);
 const authMiddleware = require(
   './src/middleware/auth.middleware'
 );
@@ -57,11 +51,10 @@ if (process.env.NODE_ENV === 'production') {
 }
 proxyApp.use(authMiddleware.authenticate);
 
+fs.mkdirSync(config.dataDirectory, { recursive: true });
+
 const PORT = config.port;
 const PROXY_PORT = config.proxyPort;
-
-const TERRAFORM_DIR =
-  config.terraform.directory;
 
 const STATE_FILE =
   config.stateFile;
@@ -74,9 +67,6 @@ const ADMIN_TOKEN_ENABLED =
 
 const ALLOWED_ORIGINS =
   config.cors.allowedOrigins;
-
-const TERRAFORM_BIN =
-  config.terraform.binary;
 
   app.use(
   helmet({
@@ -136,16 +126,12 @@ app.use(
   '/api/sessions',
   sessionRoutes
 );
-app.use(
-  '/api/internal/workers',
-  internalWorkerRoutes
-);
 app.use(express.static('public'));
 
 const clients = [];
 
-// Les opérations Terraform sont isolées par session.
-// AsyncLocalStorage permet aux logs Terraform/readiness de rester rattachés
+// Les opérations de provisionnement sont isolées par session.
+// AsyncLocalStorage permet aux logs de provisionnement/readiness de rester rattachés
 // à la bonne opération même lorsque plusieurs workspaces sont provisionnés
 // en parallèle.
 const operationContext = new AsyncLocalStorage();
@@ -162,7 +148,7 @@ function createOperation({
     id: crypto.randomUUID(),
     type,
     status: 'running',
-    phase: 'terraform',
+    phase: 'provisioning',
     cancelReadiness: false,
     sessionId,
     userId,
@@ -341,29 +327,34 @@ const READINESS_RETRY_DELAY_MS = 5000;
 const READINESS_HTTP_TIMEOUT_MS = 4000;
 const PROXY_COOKIE_NAME = 'prydena_launch_token';
 
-// Les destructions Terraform sont sérialisées globalement.
-// Les déploiements peuvent rester parallèles, mais deux `terraform destroy`
-// ne sont jamais exécutés en même temps. C'est volontairement conservateur
-// pour supprimer tout risque de croisement pendant le durcissement multi-session.
-let destroyExecutionTail = Promise.resolve();
-let destroyExecutionQueueDepth = 0;
+// Les destructions sont sérialisées PAR SESSION : deux demandes de
+// destruction de la même session (manuelle + expiration, par exemple)
+// ne s'exécutent jamais en même temps. Des sessions différentes sont
+// indépendantes, la suppression d'un namespace n'ayant aucun effet sur un autre.
+const destroyLocks = new Map();
 
 async function withSerializedDestroy(
   sessionId,
   callback
 ) {
-  const previousExecution = destroyExecutionTail;
+  const previousExecution =
+    destroyLocks.get(sessionId) || Promise.resolve();
+
   let releaseExecution;
 
-  destroyExecutionTail = new Promise((resolve) => {
+  const currentExecution = new Promise((resolve) => {
     releaseExecution = resolve;
   });
 
-  destroyExecutionQueueDepth += 1;
+  const tail = previousExecution.then(
+    () => currentExecution
+  );
 
-  if (destroyExecutionQueueDepth > 1) {
+  destroyLocks.set(sessionId, tail);
+
+  if (previousExecution !== undefined) {
     pushLog(
-      `Destruction de la session ${sessionId} mise en file d attente de securite.`,
+      `Destruction de la session ${sessionId} : verrou de session pris.`,
       'info'
     );
   }
@@ -373,11 +364,11 @@ async function withSerializedDestroy(
   try {
     return await callback();
   } finally {
-    destroyExecutionQueueDepth = Math.max(
-      0,
-      destroyExecutionQueueDepth - 1
-    );
     releaseExecution();
+
+    if (destroyLocks.get(sessionId) === tail) {
+      destroyLocks.delete(sessionId);
+    }
   }
 }
 
@@ -405,10 +396,6 @@ const DEFAULT_DEPLOYMENT_CONFIG = Object.freeze({
 
   teamInstanceType:
     DEFAULT_INSTANCE_TYPE,
-
-  allowedCidr:
-    config.workspace.allowedCidr ||
-    '127.0.0.1/32',
 
   authMode: 'local_admin',
 
@@ -562,25 +549,6 @@ async function requireExplicitDestroySessionAccess(
   }
 }
 
-function isValidIPv4Cidr(cidr) {
-  if (typeof cidr !== 'string') return false;
-  const match = cidr.trim().match(/^(\d{1,3})(?:\.(\d{1,3})){3}\/(\d{1,2})$/);
-  if (!match) return false;
-
-  const [ip, prefix] = cidr.trim().split('/');
-  const octets = ip.split('.').map((part) => Number.parseInt(part, 10));
-  const prefixNumber = Number.parseInt(prefix, 10);
-
-  return (
-    octets.length === 4 &&
-    octets.every((octet) => Number.isInteger(octet) && octet >= 0 && octet <= 255) &&
-    Number.isInteger(prefixNumber) &&
-    prefixNumber >= 0 &&
-    prefixNumber <= 32 &&
-    cidr.trim() !== '0.0.0.0/0'
-  );
-}
-
 function assertPlainTextField(value, fieldName, maxLength) {
   if (typeof value !== 'string') {
     throw new Error(`${fieldName} invalide`);
@@ -677,10 +645,6 @@ function buildAccessNotes(authMode, workspaceUrl, adminEmail) {
   }
 
   return `Connecte-toi avec le compte admin ${adminEmail}.`;
-}
-
-function hclString(value) {
-  return JSON.stringify(value);
 }
 
 function slugifyWorkspaceName(value) {
@@ -885,7 +849,7 @@ async function destroyInfraInternal(
 
   operation.type = 'destroy';
   operation.status = 'running';
-  operation.phase = 'terraform';
+  operation.phase = 'provisioning';
   operation.cancelReadiness = false;
   operation.sessionId = sessionId;
   operation.logs = [];
@@ -920,25 +884,19 @@ async function destroyInfraInternal(
           );
         }
 
-        const destroyTarget =
-          validateDestroyTargetAgainstDatabase(
-            databaseSession
+        // Supprimer le namespace supprime tout son contenu (Deployment,
+        // Service, Secret, NetworkPolicy, quota). L'appel est idempotent.
+        const destroyResult =
+          await kubernetesService.destroyWorkspace(
+            sessionId
           );
 
-        await runTerraform(
-          [
-            'destroy',
-            '-auto-approve'
-          ],
-          {
-            TF_VAR_allowed_cidr:
-              config.workspace.allowedCidr ||
-              '127.0.0.1/32',
-
-            TF_VAR_webui_secret_key:
-              crypto.randomBytes(48).toString('hex')
-          },
-          destroyTarget.workingDirectory
+        pushLog(
+          destroyResult.alreadyAbsent
+            ? `Namespace ${destroyResult.namespace} deja absent.`
+            : `Namespace ${destroyResult.namespace} supprime.`,
+          'success',
+          operation
         );
 
         const destroyedSession =
@@ -961,23 +919,12 @@ async function destroyInfraInternal(
     clearSessionSecrets(sessionId);
 
     try {
-  const removed =
-    removeSessionTerraformDirectory(sessionId);
-
-  if (removed) {
-    pushLog(
-      `Dossier Terraform local supprime pour ${sessionId}.`,
-      'success',
-      operation
-    );
-  }
-
   await sessionRepository.clearDestroyedSessionInfrastructureMetadata(
     sessionId
   );
 } catch (cleanupError) {
   pushLog(
-    `Infrastructure detruite mais nettoyage local incomplet: ${cleanupError.message}`,
+    `Workspace detruit mais nettoyage des metadonnees incomplet: ${cleanupError.message}`,
     'error',
     operation
   );
@@ -1190,6 +1137,60 @@ async function restoreScheduledDestroysFromDatabase() {
     );
   }
 }
+/**
+ * Supprime les namespaces gérés par Prydena qui n'ont plus de session
+ * active en base (session absente ou déjà détruite) : reliquats d'un crash,
+ * d'une destruction interrompue ou d'une base restaurée.
+ *
+ * Un namespace dont la session est en cours d'opération n'est jamais touché.
+ */
+async function reconcileOrphanWorkspaces() {
+  let sessionIds;
+
+  try {
+    sessionIds =
+      await kubernetesService.listManagedSessionIds();
+  } catch (error) {
+    pushLog(
+      `Reconciliation Kubernetes ignoree: ${error.message}`,
+      'error'
+    );
+    return;
+  }
+
+  for (const sessionId of sessionIds) {
+    if (getRunningOperationForSession(sessionId)) {
+      continue;
+    }
+
+    try {
+      const databaseSession =
+        await sessionRepository.getSessionById(sessionId);
+
+      if (
+        databaseSession &&
+        databaseSession.status !== 'destroyed'
+      ) {
+        continue;
+      }
+
+      pushLog(
+        `Namespace orphelin detecte pour la session ${sessionId}, suppression.`,
+        'info'
+      );
+
+      await withSerializedDestroy(sessionId, () =>
+        kubernetesService.destroyWorkspace(sessionId)
+      );
+    } catch (error) {
+      pushLog(
+        `Impossible de reconcilier ${sessionId}: ${error.message}`,
+        'error'
+      );
+    }
+  }
+}
+
 function restorePersistedSession() {
   // Les états/secrets par session sont restaurés pour permettre la
   // réouverture des workspaces après un redémarrage du backend.
@@ -1455,537 +1456,6 @@ launchTokens[launchToken] = {
   }
 );
 
-app.get(
-  '/api/public-cidr',
-
-  authMiddleware.authenticate,
-
-  authMiddleware.requireAuthentication,
-
-  async (req, res) => {
-  try {
-    const data = await fetchJson('https://api.ipify.org?format=json');
-    const ip = typeof data.ip === 'string' ? data.ip.trim() : '';
-    if (!ip || !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip)) {
-      return res.status(502).json({ ok: false, error: 'IP publique indisponible' });
-    }
-
-    res.json({ ok: true, cidr: `${ip}/32` });
-  } catch (error) {
-    res.status(502).json({
-      ok: false,
-      error: `Impossible de detecter l IP publique: ${error.message}`
-    });
-  }
-});
-function getSessionTerraformDirectory(sessionId) {
-  const normalizedSessionId =
-    String(sessionId || '').trim();
-
-  if (
-    !normalizedSessionId ||
-    !/^[a-zA-Z0-9_-]+$/.test(normalizedSessionId)
-  ) {
-    throw new Error(
-      'Identifiant de session invalide pour Terraform'
-    );
-  }
-
-  const sessionsRootDirectory = path.join(
-    __dirname,
-    'terraform-sessions'
-  );
-
-  return path.join(
-    sessionsRootDirectory,
-    normalizedSessionId
-  );
-}
-
-function getTerraformSessionsRootDirectory() {
-  return path.resolve(
-    __dirname,
-    'terraform-sessions'
-  );
-}
-function removeSessionTerraformDirectory(
-  sessionId,
-  explicitWorkingDirectory = null
-) {
-  const sessionsRootDirectory =
-    getTerraformSessionsRootDirectory();
-
-  const expectedDirectory = path.resolve(
-    getSessionTerraformDirectory(sessionId)
-  );
-
-  if (
-    explicitWorkingDirectory &&
-    path.resolve(String(explicitWorkingDirectory)) !== expectedDirectory
-  ) {
-    throw new Error(
-      `Nettoyage Terraform refuse: dossier incoherent pour ${sessionId}.`
-    );
-  }
-
-  if (
-    path.dirname(expectedDirectory) !== sessionsRootDirectory
-  ) {
-    throw new Error(
-      `Nettoyage Terraform refuse: chemin hors de terraform-sessions pour ${sessionId}.`
-    );
-  }
-
-  if (!fs.existsSync(expectedDirectory)) {
-    return false;
-  }
-
-  const stats = fs.lstatSync(expectedDirectory);
-
-  if (
-    stats.isSymbolicLink() ||
-    !stats.isDirectory()
-  ) {
-    throw new Error(
-      `Nettoyage Terraform refuse: dossier non fiable pour ${sessionId}.`
-    );
-  }
-
-  const realRootDirectory =
-    fs.realpathSync(sessionsRootDirectory);
-
-  const realSessionDirectory =
-    fs.realpathSync(expectedDirectory);
-
-  const expectedRealDirectory =
-    path.join(realRootDirectory, String(sessionId));
-
-  if (
-    realSessionDirectory !== expectedRealDirectory
-  ) {
-    throw new Error(
-      `Nettoyage Terraform refuse: chemin reel inattendu pour ${sessionId}.`
-    );
-  }
-
-  fs.rmSync(realSessionDirectory, {
-    recursive: true,
-    force: false,
-  });
-
-  return true;
-}
-function assertSafeTerraformStateLocation(
-  databaseSession,
-  explicitWorkingDirectory = null
-) {
-  if (!databaseSession?.id) {
-    throw new Error(
-      'Protection destruction: session PostgreSQL invalide.'
-    );
-  }
-
-  const sessionId = String(databaseSession.id).trim();
-
-  if (
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-      sessionId
-    )
-  ) {
-    throw new Error(
-      'Protection destruction: UUID de session invalide.'
-    );
-  }
-
-  if (!databaseSession.terraform_directory) {
-    throw new Error(
-      'Protection destruction: dossier Terraform absent en PostgreSQL.'
-    );
-  }
-
-  const sessionsRootDirectory =
-    getTerraformSessionsRootDirectory();
-
-  const expectedDirectory = path.resolve(
-    getSessionTerraformDirectory(sessionId)
-  );
-
-  const databaseDirectory = path.resolve(
-    String(databaseSession.terraform_directory)
-  );
-
-  if (databaseDirectory !== expectedDirectory) {
-    throw new Error(
-      `Protection destruction: dossier Terraform incoherent pour ${sessionId}.`
-    );
-  }
-
-  if (
-    explicitWorkingDirectory &&
-    path.resolve(String(explicitWorkingDirectory)) !== expectedDirectory
-  ) {
-    throw new Error(
-      `Protection destruction: dossier Terraform d execution incoherent pour ${sessionId}.`
-    );
-  }
-
-  if (path.dirname(expectedDirectory) !== sessionsRootDirectory) {
-    throw new Error(
-      `Protection destruction: le dossier de ${sessionId} sort de terraform-sessions.`
-    );
-  }
-
-  if (!fs.existsSync(sessionsRootDirectory)) {
-    throw new Error(
-      'Protection destruction: racine terraform-sessions introuvable.'
-    );
-  }
-
-  if (!fs.existsSync(expectedDirectory)) {
-    throw new Error(
-      `Protection destruction: dossier Terraform introuvable pour ${sessionId}.`
-    );
-  }
-
-  const directoryStats = fs.lstatSync(
-    expectedDirectory
-  );
-
-  if (
-    directoryStats.isSymbolicLink() ||
-    !directoryStats.isDirectory()
-  ) {
-    throw new Error(
-      `Protection destruction: dossier Terraform non fiable pour ${sessionId}.`
-    );
-  }
-
-  const realRootDirectory = fs.realpathSync(
-    sessionsRootDirectory
-  );
-
-  const realSessionDirectory = fs.realpathSync(
-    expectedDirectory
-  );
-
-  const expectedRealDirectory = path.join(
-    realRootDirectory,
-    sessionId
-  );
-
-  if (realSessionDirectory !== expectedRealDirectory) {
-    throw new Error(
-      `Protection destruction: chemin reel inattendu pour ${sessionId}.`
-    );
-  }
-
-  const statePath = path.join(
-    realSessionDirectory,
-    'terraform.tfstate'
-  );
-
-  if (!fs.existsSync(statePath)) {
-    throw new Error(
-      `Protection destruction: terraform.tfstate absent pour ${sessionId}.`
-    );
-  }
-
-  const stateStats = fs.lstatSync(statePath);
-
-  if (
-    stateStats.isSymbolicLink() ||
-    !stateStats.isFile() ||
-    stateStats.size <= 0
-  ) {
-    throw new Error(
-      `Protection destruction: terraform.tfstate invalide pour ${sessionId}.`
-    );
-  }
-
-  return {
-    sessionId,
-    workingDirectory: realSessionDirectory,
-    statePath,
-  };
-}
-
-function readTerraformInstanceIdForDestroy(
-  workingDirectory,
-  sessionId
-) {
-  const output = terraformOutputRaw(
-    'instance_id',
-    workingDirectory
-  );
-
-  const outputError = output?.error
-    ? String(output.error.message || output.error)
-    : '';
-
-  const stderr = String(output?.stderr || '').trim();
-
-  if (
-    outputError ||
-    output?.status !== 0
-  ) {
-    const detail = (outputError || stderr || 'output Terraform indisponible')
-      .replace(/\s+/g, ' ')
-      .slice(0, 240);
-
-    throw new Error(
-      `Protection destruction: impossible de lire instance_id dans le state de ${sessionId} (${detail}).`
-    );
-  }
-
-  const instanceId = String(
-    output.stdout || ''
-  ).trim();
-
-  if (!instanceId) {
-    throw new Error(
-      `Protection destruction: instance_id vide dans le state de ${sessionId}.`
-    );
-  }
-
-  return instanceId;
-}
-
-function validateDestroyTargetAgainstDatabase(
-  databaseSession,
-  explicitWorkingDirectory = null
-) {
-  const safeLocation =
-    assertSafeTerraformStateLocation(
-      databaseSession,
-      explicitWorkingDirectory
-    );
-
-  const databaseInstanceId = String(
-    databaseSession.instance_id || ''
-  ).trim();
-
-  if (!databaseInstanceId) {
-    throw new Error(
-      `Protection destruction: instance_id PostgreSQL absent pour ${safeLocation.sessionId}.`
-    );
-  }
-
-  const stateInstanceId =
-    readTerraformInstanceIdForDestroy(
-      safeLocation.workingDirectory,
-      safeLocation.sessionId
-    );
-
-  if (stateInstanceId !== databaseInstanceId) {
-    throw new Error(
-      `Protection destruction: instance_id incoherent pour ${safeLocation.sessionId}; destruction refusee.`
-    );
-  }
-
-  pushLog(
-    `Cible destruction validee: session=${safeLocation.sessionId}, ` +
-      `dossier=${safeLocation.workingDirectory}, ` +
-      `instance_db=${databaseInstanceId}, ` +
-      `instance_state=${stateInstanceId}.`,
-    'success'
-  );
-
-  return {
-    ...safeLocation,
-    databaseInstanceId,
-    stateInstanceId,
-  };
-}
-
-function validateFailedDeployCleanupTarget(
-  databaseSession,
-  explicitWorkingDirectory
-) {
-  const safeLocation =
-    assertSafeTerraformStateLocation(
-      databaseSession,
-      explicitWorkingDirectory
-    );
-
-  const stateInstanceId =
-    readTerraformInstanceIdForDestroy(
-      safeLocation.workingDirectory,
-      safeLocation.sessionId
-    );
-
-  const databaseInstanceId = String(
-    databaseSession.instance_id || ''
-  ).trim();
-
-  if (
-    databaseInstanceId &&
-    databaseInstanceId !== stateInstanceId
-  ) {
-    throw new Error(
-      `Protection nettoyage: instance_id incoherent pour ${safeLocation.sessionId}.`
-    );
-  }
-
-  pushLog(
-    `Cible nettoyage partiel validee: session=${safeLocation.sessionId}, ` +
-      `dossier=${safeLocation.workingDirectory}, ` +
-      `instance_state=${stateInstanceId}.`,
-    'success'
-  );
-
-  return {
-    ...safeLocation,
-    databaseInstanceId: databaseInstanceId || null,
-    stateInstanceId,
-  };
-}
-
-/**
- * Copie les sources Terraform dans le dossier isolé d'une session.
- * Les états et caches d'une autre exécution ne sont jamais recopiés.
- */
-function prepareSessionTerraformDirectory(sessionId) {
-  const sessionDirectory =
-    getSessionTerraformDirectory(sessionId);
-
-  const sessionsRootDirectory = path.resolve(
-    __dirname,
-    'terraform-sessions'
-  );
-
-  const resolvedSessionDirectory =
-    path.resolve(sessionDirectory);
-
-  // Empêche toute sortie du dossier terraform-sessions.
-  if (
-    !resolvedSessionDirectory.startsWith(
-      `${sessionsRootDirectory}${path.sep}`
-    )
-  ) {
-    throw new Error(
-      'Dossier Terraform de session invalide'
-    );
-  }
-
-  // Ne jamais recopier un état ou un fichier propre
-  // à une ancienne exécution Terraform.
-  const excludedNames = new Set([
-    '.terraform',
-    'terraform.tfstate',
-    'terraform.tfstate.backup',
-    'terraform.tfvars',
-    'crash.log',
-  ]);
-
-  fs.rmSync(
-    resolvedSessionDirectory,
-    {
-      recursive: true,
-      force: true,
-    }
-  );
-
-  fs.mkdirSync(
-    resolvedSessionDirectory,
-    {
-      recursive: true,
-    }
-  );
-
-  function copyDirectory(
-    sourceDirectory,
-    targetDirectory
-  ) {
-    const entries = fs.readdirSync(
-      sourceDirectory,
-      {
-        withFileTypes: true,
-      }
-    );
-
-    for (const entry of entries) {
-      if (
-        excludedNames.has(entry.name) ||
-        entry.name.startsWith('terraform.tfstate.') ||
-        entry.name.endsWith('.tfplan')
-      ) {
-        continue;
-      }
-
-      const sourcePath = path.join(
-        sourceDirectory,
-        entry.name
-      );
-
-      const targetPath = path.join(
-        targetDirectory,
-        entry.name
-      );
-
-      if (entry.isDirectory()) {
-        fs.mkdirSync(
-          targetPath,
-          {
-            recursive: true,
-          }
-        );
-
-        copyDirectory(
-          sourcePath,
-          targetPath
-        );
-
-        continue;
-      }
-
-      if (entry.isFile()) {
-        fs.copyFileSync(
-          sourcePath,
-          targetPath
-        );
-      }
-    }
-  }
-
-  copyDirectory(
-    TERRAFORM_DIR,
-    resolvedSessionDirectory
-  );
-
-  const statePath = path.join(
-    resolvedSessionDirectory,
-    'terraform.tfstate'
-  );
-
-  if (fs.existsSync(statePath)) {
-    throw new Error(
-      `Un terraform.tfstate existe deja dans ${resolvedSessionDirectory}`
-    );
-  }
-
-  return resolvedSessionDirectory;
-}
-
-function runTerraform(
-  argumentsList,
-  extraEnvironment = {},
-  workingDirectory = TERRAFORM_DIR,
-  executionOptions = {}
-) {
-  const operation = getCurrentOperation();
-
-  return terraformService.runTerraform(
-    argumentsList,
-    {
-      workingDirectory,
-      extraEnvironment,
-      timeoutMs: executionOptions.timeoutMs,
-      onLog: (message, type = 'info') =>
-        pushLog(message, type, operation),
-    }
-  );
-}
-
 function getRemainingProvisioningMs(
   provisioningDeadlineMs
 ) {
@@ -1997,7 +1467,7 @@ function getRemainingProvisioningMs(
     remainingMs <= 0
   ) {
     throw new Error(
-      'Provisioning timeout: la VM n est pas prete dans la fenetre maximale de 15 minutes.'
+      'Provisioning timeout: le workspace n est pas pret dans la fenetre maximale de 15 minutes.'
     );
   }
 
@@ -2026,45 +1496,6 @@ async function waitForOperationToLeaveRunning(
   return operation.status !== 'running';
 }
 
-function checkHttpStatus(
-  url,
-  acceptedStatuses = [200],
-  timeoutMs = READINESS_HTTP_TIMEOUT_MS
-) {
-  return new Promise((resolve, reject) => {
-    const req = http.get(url, (res) => {
-      res.resume();
-
-      if (acceptedStatuses.includes(res.statusCode)) {
-        resolve();
-      } else {
-        reject(new Error(`Status ${res.statusCode}`));
-      }
-    });
-
-    req.on('error', reject);
-    req.setTimeout(
-      Math.max(1, timeoutMs),
-      () => {
-        req.destroy(new Error('timeout'));
-      }
-    );
-  });
-}
-
-function terraformOutputRaw(
-  name,
-  workingDirectory = TERRAFORM_DIR,
-  timeoutMs = null
-) {
-  return terraformService.outputRaw(
-    name,
-    {
-      workingDirectory,
-      timeoutMs,
-    }
-  );
-}
 function requestJson(url, options = {}) {
   return new Promise((resolve, reject) => {
     const target = new URL(url);
@@ -2462,131 +1893,6 @@ function stripPrydenaRoutingQuery(requestUrl) {
   }
 }
 
-let workerMtlsOptionsCache = null;
-
-function getWorkerMtlsOptions() {
-  const workerPki =
-    config.workerPki || {};
-
-  const requiredFiles = [
-    [
-      'CA serveur worker',
-      workerPki.serverCaCertPath,
-    ],
-    [
-      'certificat client backend',
-      workerPki.backendClientCertPath,
-    ],
-    [
-      'cle client backend',
-      workerPki.backendClientKeyPath,
-    ],
-  ];
-
-  for (
-    const [label, filePath]
-    of requiredFiles
-  ) {
-    if (
-      !filePath ||
-      !fs.existsSync(filePath)
-    ) {
-      throw new Error(
-        `${label} mTLS introuvable.`
-      );
-    }
-  }
-
-  if (!workerMtlsOptionsCache) {
-    workerMtlsOptionsCache = {
-      ca: fs.readFileSync(
-        workerPki.serverCaCertPath
-      ),
-
-      cert: fs.readFileSync(
-        workerPki.backendClientCertPath
-      ),
-
-      key: fs.readFileSync(
-        workerPki.backendClientKeyPath
-      ),
-
-      rejectUnauthorized: true,
-      minVersion: 'TLSv1.2',
-    };
-  }
-
-  return workerMtlsOptionsCache;
-}
-
-async function checkWorkerHealthz(
-  ip,
-  timeoutMs
-) {
-  const healthUrl =
-    new URL(
-      `https://${ip}/healthz`
-    );
-
-  await new Promise(
-    (resolve, reject) => {
-      const request =
-        https.request(
-          healthUrl,
-          {
-            method: 'GET',
-
-            headers: {
-              Accept: 'text/plain',
-              Connection: 'close',
-            },
-
-            ...getWorkerMtlsOptions(),
-          },
-          (response) => {
-            const statusCode =
-              Number(
-                response.statusCode || 0
-              );
-
-            response.resume();
-
-            if (statusCode === 200) {
-              resolve();
-              return;
-            }
-
-            reject(
-              new Error(
-                `Readiness worker HTTP ${statusCode}.`
-              )
-            );
-          }
-        );
-
-      request.setTimeout(
-        Math.max(
-          1,
-          Number(timeoutMs) || 1
-        ),
-        () => {
-          request.destroy(
-            new Error(
-              'Timeout readiness worker.'
-            )
-          );
-        }
-      );
-
-      request.on(
-        'error',
-        reject
-      );
-
-      request.end();
-    }
-  );
-}
 async function proxyRequestToOpenWebUi(
   req,
   res,
@@ -2657,10 +1963,6 @@ async function proxyRequestToOpenWebUi(
     {
       method: req.method,
       headers,
-
-      ...(targetUrl.protocol === 'https:'
-        ? getWorkerMtlsOptions()
-        : {}),
     },
     (proxyRes) => {
       const responseHeaders = {
@@ -2809,10 +2111,6 @@ async function proxyUpgradeToOpenWebUi(
       `${targetUrl.pathname}${targetUrl.search}`,
     method: req.method,
     headers,
-
-    ...(targetUrl.protocol === 'https:'
-      ? getWorkerMtlsOptions()
-      : {}),
   });
 
   proxyReq.on(
@@ -2899,7 +2197,7 @@ function getReadinessBudget(
 }
 
 async function waitForIaReady(
-  ip,
+  sessionId,
   expectedModel = null,
   provisioningDeadlineMs =
     Date.now() + PROVISIONING_TIMEOUT_MS
@@ -2907,10 +2205,10 @@ async function waitForIaReady(
   const operation = getCurrentOperation();
 
   const openWebUiUrl =
-    `https://${ip}`;
+    kubernetesService.serviceUrlForSession(sessionId);
 
   const healthzUrl =
-    `${openWebUiUrl}/healthz`;
+    `${openWebUiUrl}/health`;
 
   const readinessStartedAtMs = Date.now();
 
@@ -2959,8 +2257,19 @@ async function waitForIaReady(
     }
 
     try {
-      await checkWorkerHealthz(
-        ip,
+      // 1. Le pod OpenWebUI doit etre pret (sonde Kubernetes).
+      if (
+        !(await kubernetesService.isDeploymentReady(
+          sessionId
+        ))
+      ) {
+        throw new Error('Pod OpenWebUI pas encore pret.');
+      }
+
+      // 2. Ollama (PC local) doit repondre et avoir le modele.
+      await kubernetesService.checkOllama(
+        config.kubernetes.ollamaUrl,
+        expectedModel,
         Math.min(
           requestTimeoutMs,
           remainingBeforeRequestMs
@@ -2968,7 +2277,7 @@ async function waitForIaReady(
       );
 
       pushLog(
-        `Workspace Prydena pret sur ${healthzUrl}`,
+        `Workspace Prydena pret (${healthzUrl})`,
         'ia-ready'
       );
 
@@ -3065,9 +2374,6 @@ const instanceType =
   sessionMode === 'team'
     ? DEFAULT_DEPLOYMENT_CONFIG.teamInstanceType
     : DEFAULT_DEPLOYMENT_CONFIG.individualInstanceType;
-
-const allowedCidr =
-  DEFAULT_DEPLOYMENT_CONFIG.allowedCidr;
 
 const authMode =
   DEFAULT_DEPLOYMENT_CONFIG.authMode;
@@ -3216,13 +2522,6 @@ if (!INSTANCE_TYPES.has(instanceType)) {
 
 
 
-  if (!isValidIPv4Cidr(allowedCidr)) {
-    return res.status(400).json({
-      ok: false,
-      error: 'allowedCidr doit etre un CIDR IPv4 restrictif, par exemple 203.0.113.10/32'
-    });
-  }
-
   if (!owuiEmail || (authMode === 'local_admin' && !owuiPassword)) {
     return res.status(400).json({
       ok: false,
@@ -3341,7 +2640,6 @@ if (!quotaStatus.allowed) {
     return res.status(400).json({ ok: false, error: e.message });
   }
 
-  const finalAllowedCidr = allowedCidr.trim();
   const finalInstanceType = instanceType.trim();
   const finalWorkspaceSlug =
   `${slugifyWorkspaceName(finalWorkspaceName)}-${crypto.randomUUID().slice(0, 8)}`;
@@ -3367,12 +2665,12 @@ if (!quotaStatus.allowed) {
   ).toISOString();
 
   let databaseSession = null;
-  let sessionTerraformDirectory = null;
+  let workspaceProvisioningStarted = false;
 
   try {
     deployOperation.type = 'deploy';
     deployOperation.status = 'running';
-    deployOperation.phase = 'terraform';
+    deployOperation.phase = 'provisioning';
     deployOperation.cancelReadiness = false;
     deployOperation.logs = [];
 
@@ -3384,7 +2682,6 @@ if (!quotaStatus.allowed) {
           name: finalWorkspaceName,
           slug: finalWorkspaceSlug,
           status: 'provisioning',
-          terraformDirectory: null,
           expiresAt: provisioningSafetyExpiresAt,
           sessionTtlHours: finalSessionTtlHours,
           sessionMode,
@@ -3463,38 +2760,38 @@ if (!quotaStatus.allowed) {
       'info'
     );
 
-    sessionTerraformDirectory =
-    prepareSessionTerraformDirectory(
-    databaseSession.id
-  );
+    // Le namespace et l'URL interne sont deterministes : on les enregistre
+    // avant de creer quoi que ce soit, pour qu'un echec puisse toujours
+    // etre nettoye (et reconcilie au redemarrage).
+    databaseSession =
+      await sessionRepository.updateSessionInfrastructure(
+        databaseSession.id,
+        {
+          instanceId: kubernetesService.namespaceForSession(
+            databaseSession.id
+          ),
+          publicIp: null,
+          dnsName: null,
+          accessUrl: kubernetesService.serviceUrlForSession(
+            databaseSession.id
+          ),
+        }
+      );
+
+    if (!databaseSession) {
+      throw new Error(
+        'Impossible d enregistrer le namespace de la session.'
+      );
+    }
 
     pushLog(
-      `Dossier Terraform isole prepare : ${sessionTerraformDirectory}`,
-      'info'
+      `Namespace Kubernetes prevu : ${databaseSession.instance_id}`,
+      'success'
     );
-    databaseSession =
-  await sessionRepository.updateSessionInfrastructure(
-    databaseSession.id,
-    {
-      instanceId: null,
-      publicIp: null,
-      dnsName: null,
-      accessUrl: null,
-      terraformDirectory:
-        sessionTerraformDirectory,
-    }
-  );
 
-if (!databaseSession) {
-  throw new Error(
-    'Impossible d enregistrer le dossier Terraform de la session.'
-  );
-}
-
-pushLog(
-  `Dossier Terraform enregistre en PostgreSQL : ${sessionTerraformDirectory}`,
-  'success'
-);
+    // A partir d'ici, un echec declenche le nettoyage du namespace
+    // (idempotent : un namespace absent n'est pas une erreur).
+    workspaceProvisioningStarted = true;
 
     sessionState.databaseSessionId = databaseSession.id;
     draftSessionState.databaseSessionId = databaseSession.id;
@@ -3510,37 +2807,9 @@ pushLog(
   'info'
 );
     pushLog(`Compte bootstrap OpenWebUI: ${maskEmail(finalOwuiEmail)}`, 'info');
-    pushLog(`CIDR autorise: ${finalAllowedCidr}`, 'info');
     if (expectedModel) {
       pushLog(`Modele attendu cote Ollama: ${expectedModel}`, 'info');
     }
-
-    const tfvarsPath = path.join(
-      sessionTerraformDirectory,
-      'terraform.tfvars'
-    );
-    const tfvarsContent =
-      `workspace_name = ${hclString(finalWorkspaceName)}\n` +
-      `workspace_slug = ${hclString(finalWorkspaceSlug)}\n` +
-      `session_ttl_hours = ${finalSessionTtlHours}\n` +
-      `team_size_hint = ${finalTeamSizeHint}\n` +
-      `ai_choice = ${hclString(aiChoice)}\n` +
-      `instance_type = ${hclString(finalInstanceType)}\n` +
-      `image_name = ${hclString(config.workspace.imageName)}\n` +
-      `external_network_name = ${hclString(config.workspace.networkName)}\n` +
-      `root_volume_size_gb = ${config.workspace.rootVolumeSizeGb}\n` +
-      `allowed_cidr = ${hclString(finalAllowedCidr)}\n` +
-      `ssh_keypair_name = ${hclString(config.workspace.sshKeypairName)}\n` +
-      `ssh_admin_cidr = ${hclString(config.workspace.sshAdminCidr)}\n` +
-      `workspace_url = ${hclString(finalWorkspaceUrl)}\n` +
-      `auth_mode = ${hclString(finalAuthMode)}\n` +
-      `trusted_email_header = ${hclString(finalTrustedEmailHeader)}\n` +
-      `trusted_name_header = ${hclString(finalTrustedNameHeader)}\n` +
-      `trusted_groups_header = ${hclString(finalTrustedGroupsHeader)}\n` +
-      `trusted_role_header = ${hclString(finalTrustedRoleHeader)}\n` +
-      `owui_name = ${hclString(finalOwuiName)}\n` +
-      `owui_email = ${hclString(finalOwuiEmail)}\n`;
-    fs.writeFileSync(tfvarsPath, tfvarsContent);
 
     draftSessionState.active = true;
     draftSessionState.status = 'provisioning';
@@ -3567,50 +2836,38 @@ pushLog(
     draftSessionState.expiresAt = null;
     persistState();
 
-    pushLog(
-      `terraform.tfvars mis a jour (workspace=${finalWorkspaceSlug}, instance=${finalInstanceType})`,
-      'info'
-    );
-
-    await runTerraform(
-      ['init', '-input=false'],
-      {},
-      sessionTerraformDirectory,
+    await kubernetesService.createWorkspace(
+      databaseSession.id,
       {
-        timeoutMs: getRemainingProvisioningMs(
-          provisioningDeadlineMs
-        ),
+        secrets: {
+          WEBUI_SECRET_KEY:
+            crypto.randomBytes(48).toString('hex'),
+          WEBUI_ADMIN_NAME: finalOwuiName,
+          WEBUI_ADMIN_EMAIL: finalOwuiEmail,
+          WEBUI_ADMIN_PASSWORD: finalOwuiPassword,
+        },
+        defaultModel: expectedModel,
+        webuiUrl: finalWorkspaceUrl,
+        extraEnv:
+          finalAuthMode === 'trusted_header'
+            ? {
+                WEBUI_AUTH_TRUSTED_EMAIL_HEADER:
+                  finalTrustedEmailHeader,
+                WEBUI_AUTH_TRUSTED_NAME_HEADER:
+                  finalTrustedNameHeader,
+                WEBUI_AUTH_TRUSTED_GROUPS_HEADER:
+                  finalTrustedGroupsHeader,
+                WEBUI_AUTH_TRUSTED_ROLE_HEADER:
+                  finalTrustedRoleHeader,
+              }
+            : {},
       }
     );
 
-    await runTerraform([
-      'apply',
-      '-auto-approve',
-      `-var=workspace_name=${finalWorkspaceName}`,
-      `-var=workspace_slug=${finalWorkspaceSlug}`,
-      `-var=session_ttl_hours=${finalSessionTtlHours}`,
-      `-var=team_size_hint=${finalTeamSizeHint}`,
-      `-var=ai_choice=${aiChoice}`,
-      `-var=instance_type=${finalInstanceType}`,
-      `-var=image_name=${config.workspace.imageName}`,
-      `-var=external_network_name=${config.workspace.networkName}`,
-      `-var=root_volume_size_gb=${config.workspace.rootVolumeSizeGb}`,
-      `-var=allowed_cidr=${finalAllowedCidr}`,
-      `-var=ssh_keypair_name=${config.workspace.sshKeypairName}`,
-      `-var=ssh_admin_cidr=${config.workspace.sshAdminCidr}`,
-      `-var=workspace_url=${finalWorkspaceUrl}`,
-      `-var=auth_mode=${finalAuthMode}`,
-      `-var=trusted_email_header=${finalTrustedEmailHeader}`,
-      `-var=trusted_name_header=${finalTrustedNameHeader}`,
-      `-var=trusted_groups_header=${finalTrustedGroupsHeader}`,
-      `-var=trusted_role_header=${finalTrustedRoleHeader}`,
-      `-var=owui_name=${finalOwuiName}`,
-      `-var=owui_email=${finalOwuiEmail}`
-    ], {}, sessionTerraformDirectory, {
-      timeoutMs: getRemainingProvisioningMs(
-        provisioningDeadlineMs
-      ),
-    });
+    pushLog(
+      `Namespace ${databaseSession.instance_id} cree avec OpenWebUI (Ollama: ${config.kubernetes.ollamaUrl}).`,
+      'success'
+    );
 
     await usageRepository.markMachineStarted(
       databaseSession.id,
@@ -3618,117 +2875,13 @@ pushLog(
     );
 
     pushLog(
-      `Compteur de consommation machine demarre pour la session ${databaseSession.id}.`,
+      `Compteur de consommation demarre pour la session ${databaseSession.id}.`,
       'info'
     );
 
-    const ipOutput = terraformOutputRaw(
-      'instance_public_ip',
-      sessionTerraformDirectory,
-      getRemainingProvisioningMs(
-        provisioningDeadlineMs
-      )
-    );
-
-    const instanceIdOutput = terraformOutputRaw(
-      'instance_id',
-      sessionTerraformDirectory,
-      getRemainingProvisioningMs(
-        provisioningDeadlineMs
-      )
-    );
-if (ipOutput.status === 0) {
-      const ip = ipOutput.stdout.trim();
-      const instanceId =
-        instanceIdOutput.status === 0 && instanceIdOutput.stdout.trim() !== ''
-          ? instanceIdOutput.stdout.trim()
-          : null;
-      const accessUrl =
-        `https://${ip}`;
-      pushLog(`IP publique session : ${ip}`, 'info');
-      if (instanceId) {
-        pushLog(`Instance OpenStack : ${instanceId}`,'info');
-      }
-      pushLog(`URL de session : ${accessUrl}`, 'success');
-
-            await sessionRepository.updateSessionInfrastructure(
-        databaseSession.id,
-        {
-          instanceId,
-          publicIp: ip,
-          dnsName: null,
-          accessUrl,
-          terraformDirectory:
-            sessionTerraformDirectory,
-        }
-      );
-
-      pushLog(
-        'Infrastructure Infomaniak/OpenStack enregistrée en PostgreSQL.',
-        'success'
-      );
-
-      if (!instanceId) {
-        throw new Error(
-          'Impossible de recuperer instance_id pour enrollment worker.'
-        );
-      }
-
-      const workerEnrollmentToken =
-        crypto.randomBytes(32)
-          .toString('base64url');
-
-      const workerEnrollmentTokenHash =
-        crypto
-          .createHash('sha256')
-          .update(
-            workerEnrollmentToken,
-            'utf8'
-          )
-          .digest('hex');
-
-      const workerEnrollmentExpiresAt =
-        new Date(
-          provisioningDeadlineMs
-        );
-
-      if (
-        !Number.isFinite(
-          workerEnrollmentExpiresAt.getTime()
-        ) ||
-        workerEnrollmentExpiresAt.getTime() <=
-          Date.now()
-      ) {
-        throw new Error(
-          'Fenetre enrollment worker deja expiree.'
-        );
-      }
-
-      const enrollmentSession =
-        await sessionRepository.issueWorkerEnrollment(
-          databaseSession.id,
-          workerEnrollmentTokenHash,
-          workerEnrollmentExpiresAt
-        );
-
-      if (!enrollmentSession) {
-        throw new Error(
-          'Impossible de creer le jeton enrollment worker.'
-        );
-      }
-
-      await openstackService.setServerMetadata(
-        instanceId,
-        {
-          prydena_enrollment_token:
-            workerEnrollmentToken,
-        }
-      );
-
-      pushLog(
-        'Jeton enrollment worker publie temporairement dans les metadata OpenStack.',
-        'success'
-      );
+    {
+      const accessUrl = databaseSession.access_url;
+      pushLog(`URL interne de session : ${accessUrl}`, 'success');
       sessionState.active = true;
       sessionState.status = 'provisioning';
       sessionState.workspaceName = finalWorkspaceName;
@@ -3766,7 +2919,7 @@ sessionState.groupId =
 
 const readiness =
   await waitForIaReady(
-    ip,
+    databaseSession.id,
     expectedModel,
     provisioningDeadlineMs
   );
@@ -3812,10 +2965,6 @@ if (finalAuthMode === 'trusted_header') {
   );
 }
 
-} else {
-  throw new Error(
-    'Impossible de recuperer instance_public_ip'
-  );
 }
     if (databaseSession) {
       databaseSession = await usageRepository.markReady(
@@ -3869,51 +3018,22 @@ if (finalAuthMode === 'trusted_header') {
   );
 
   /*
-   * Si le dossier Terraform de la session existe déjà,
-   * un apply a potentiellement créé une partie de
-   * l'infrastructure.
-   *
-   * On tente donc toujours un destroy avec le même state.
+   * Si la creation du workspace a commence, une partie des ressources
+   * peut exister. Supprimer le namespace nettoie tout, y compris un
+   * deploiement partiel. L'appel est idempotent.
    */
-  if (sessionTerraformDirectory) {
+  if (workspaceProvisioningStarted && databaseSession) {
     pushLog(
-      'Tentative de nettoyage automatique de l infrastructure partiellement provisionnee...',
+      'Tentative de nettoyage automatique du workspace partiellement cree...',
       'info'
     );
 
     try {
-      if (!databaseSession) {
-        throw new Error(
-          'Protection nettoyage: session PostgreSQL introuvable.'
-        );
-      }
-
       await withSerializedDestroy(
         databaseSession.id,
         async () => {
-          const cleanupTarget =
-            validateFailedDeployCleanupTarget(
-              databaseSession,
-              sessionTerraformDirectory
-            );
-
-          await runTerraform(
-            [
-              'destroy',
-              '-auto-approve',
-            ],
-            {
-              TF_VAR_allowed_cidr:
-                config.workspace.allowedCidr ||
-                '127.0.0.1/32',
-
-              TF_VAR_webui_secret_key:
-                crypto.randomBytes(48).toString('hex'),
-
-              TF_VAR_owui_password:
-                crypto.randomBytes(24).toString('base64url'),
-            },
-            cleanupTarget.workingDirectory
+          await kubernetesService.destroyWorkspace(
+            databaseSession.id
           );
 
           const destroyedSession =
@@ -3923,14 +3043,14 @@ if (finalAuthMode === 'trusted_header') {
 
           if (!destroyedSession) {
             throw new Error(
-              'Infrastructure partielle detruite mais mise a jour PostgreSQL impossible.'
+              'Workspace partiel detruit mais mise a jour PostgreSQL impossible.'
             );
           }
         }
       );
 
       pushLog(
-        'Infrastructure partielle detruite automatiquement.',
+        'Workspace partiel detruit automatiquement.',
         'success'
       );
 
@@ -3961,18 +3081,16 @@ if (finalAuthMode === 'trusted_header') {
        * La session reste en erreur pour permettre
        * une intervention/destruction manuelle.
        */
-      if (databaseSession) {
-        try {
-          await sessionRepository.updateSessionStatus(
-            databaseSession.id,
-            'error'
-          );
-        } catch (statusError) {
-          pushLog(
-            `Impossible de marquer la session en erreur: ${statusError.message}`,
-            'error'
-          );
-        }
+      try {
+        await sessionRepository.updateSessionStatus(
+          databaseSession.id,
+          'error'
+        );
+      } catch (statusError) {
+        pushLog(
+          `Impossible de marquer la session en erreur: ${statusError.message}`,
+          'error'
+        );
       }
     }
   }
@@ -3982,12 +3100,12 @@ if (finalAuthMode === 'trusted_header') {
   deployOperation.cancelReadiness = false;
 
   if (
-    /quota|limit exceeded|overlimit|flavor/i.test(
+    /exceeded quota|forbidden|insufficient/i.test(
       message
     )
   ) {
     const quotaHelp =
-      'Quota Infomaniak Public Cloud insuffisant ou flavor CPU indisponible dans la region choisie.';
+      'Capacite du cluster Kubernetes insuffisante (quota ou ressources) pour creer le workspace.';
 
     pushLog(
       quotaHelp,
@@ -4735,7 +3853,7 @@ app.use(errorHandler);
 
 app.listen(PORT, () => {
   console.log(`Serveur backend demarre sur http://localhost:${PORT}`);
-  console.log(`Dossier Terraform : ${TERRAFORM_DIR}`);
+  console.log(`Ollama : ${config.kubernetes.ollamaUrl || 'NON CONFIGURE (PRYDENA_OLLAMA_URL)'}`);
   if (ADMIN_TOKEN_ENABLED) {
     console.log('Token administrateur Prydena actif');
   } else {
@@ -4760,12 +3878,14 @@ proxyServer.on(
 );
 const expiredSessionCleanupTimer = setInterval(
   () => {
-    cleanupExpiredSessions().catch((error) => {
-      pushLog(
-        `Erreur du nettoyage automatique : ${error.message}`,
-        'error'
-      );
-    });
+    cleanupExpiredSessions()
+      .then(() => reconcileOrphanWorkspaces())
+      .catch((error) => {
+        pushLog(
+          `Erreur du nettoyage automatique : ${error.message}`,
+          'error'
+        );
+      });
   },
   EXPIRED_SESSION_CLEANUP_INTERVAL_MS
 );
@@ -4779,6 +3899,9 @@ expiredSessionCleanupTimer.unref();
 
     // 2. Les sessions encore valides récupèrent leur timer exact.
     await restoreScheduledDestroysFromDatabase();
+
+    // 3. Les namespaces sans session active sont supprimés.
+    await reconcileOrphanWorkspaces();
   } catch (error) {
     pushLog(
       `Erreur de restauration des TTL au démarrage : ${error.message}`,

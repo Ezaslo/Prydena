@@ -46,7 +46,7 @@ services:
       - "127.0.0.1:3002:3002"
 
     volumes:
-      - ./data/terraform-sessions:/app/terraform-sessions
+      - prydena_data:/app/data
 
   caddy:
     image: caddy:2-alpine
@@ -66,6 +66,7 @@ services:
       - caddy_config:/config
   
 volumes:
+  prydena_data:
   postgres_data:
   caddy_data:
   caddy_config:

@@ -977,12 +977,12 @@ function humanizeErrorMessage(errorText) {
     return 'Le groupe sélectionné est introuvable ou non autorisé.';
   }
 
-  if (errorText.includes('Terraform introuvable')) {
-    return 'Terraform est introuvable sur le serveur Prydena.';
+  if (errorText.includes('API Kubernetes introuvable')) {
+    return 'Prydena ne joint pas l API Kubernetes.';
   }
 
-  if (errorText.includes('VcpuLimitExceeded')) {
-    return 'Le quota Infomaniak Public Cloud disponible est insuffisant.';
+  if (errorText.includes('Capacite du cluster')) {
+    return 'Le cluster n a pas assez de ressources pour creer ce workspace.';
   }
 
   return errorText;

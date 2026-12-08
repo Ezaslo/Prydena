@@ -228,7 +228,6 @@ async function createSession(session) {
         name,
         slug,
         status,
-        terraform_directory,
         expires_at,
         session_ttl_hours,
         session_mode,
@@ -244,8 +243,7 @@ async function createSession(session) {
         $7,
         $8,
         $9,
-        $10,
-        $11
+        $10
       )
       RETURNING *
     `,
@@ -256,7 +254,6 @@ async function createSession(session) {
       session.name,
       session.slug,
       session.status || 'queued',
-      session.terraformDirectory || null,
       session.expiresAt || null,
       session.sessionTtlHours || null,
       session.sessionMode || 'individual',
@@ -286,7 +283,6 @@ async function listSessionsByTenantId(tenantId) {
         elastic_ip,
         dns_name,
         access_url,
-        terraform_directory,
         created_at,
         updated_at,
         expires_at,
@@ -342,7 +338,6 @@ async function listSessionsForUser(
         sessions.elastic_ip,
         sessions.dns_name,
         sessions.access_url,
-        sessions.terraform_directory,
         sessions.created_at,
         sessions.updated_at,
         sessions.expires_at,
@@ -402,7 +397,6 @@ async function getSessionById(sessionId) {
         elastic_ip,
         dns_name,
         access_url,
-        terraform_directory,
         created_at,
         updated_at,
         expires_at,
@@ -426,10 +420,10 @@ async function getSessionById(sessionId) {
   return result.rows[0] || null;
 }
 /**
- * Enregistre les informations d'infrastructure OpenStack d'une session.
+ * Enregistre les informations d'acces du workspace Kubernetes d'une session.
  *
  * @param {string} sessionId Identifiant de la session.
- * @param {object} infrastructure Données retournées par Terraform.
+ * @param {object} infrastructure Namespace (instanceId) et URL interne (accessUrl).
  * @returns {Promise<object|null>}
  */
 async function updateSessionInfrastructure(
@@ -444,7 +438,6 @@ async function updateSessionInfrastructure(
         elastic_ip = $3,
         dns_name = $4,
         access_url = $5,
-        terraform_directory = $6,
         updated_at = NOW()
       WHERE id = $1
       RETURNING *
@@ -455,7 +448,6 @@ async function updateSessionInfrastructure(
       infrastructure.publicIp || null,
       infrastructure.dnsName || null,
       infrastructure.accessUrl || null,
-      infrastructure.terraformDirectory || null,
     ]
   );
 
@@ -514,7 +506,6 @@ async function listExpiredSessions(limit = 10) {
         elastic_ip,
         dns_name,
         access_url,
-        terraform_directory,
         created_at,
         updated_at,
         expires_at,
@@ -531,8 +522,6 @@ async function listExpiredSessions(limit = 10) {
         expires_at IS NOT NULL
         AND expires_at <= NOW()
         AND status <> 'destroyed'
-        AND terraform_directory IS NOT NULL
-        AND terraform_directory <> ''
       ORDER BY expires_at ASC
       LIMIT $1
     `,
@@ -554,15 +543,12 @@ async function listFutureExpiringSessions(limit = 100) {
       SELECT
         id,
         status,
-        expires_at,
-        terraform_directory
+        expires_at
       FROM sessions
       WHERE
         expires_at IS NOT NULL
         AND expires_at > NOW()
         AND status <> 'destroyed'
-        AND terraform_directory IS NOT NULL
-        AND terraform_directory <> ''
       ORDER BY expires_at ASC
       LIMIT $1
     `,
@@ -598,7 +584,6 @@ async function clearDestroyedSessionInfrastructureMetadata(sessionId) {
         elastic_ip = NULL,
         dns_name = NULL,
         access_url = NULL,
-        terraform_directory = NULL,
         updated_at = NOW()
       WHERE
         id = $1
@@ -647,158 +632,6 @@ async function addUserToSession(
 
   return result.rows[0];
 }
-/**
- * Recherche la session associee a une instance OpenStack.
- *
- * L'UUID OpenStack doit identifier au maximum une seule session.
- *
- * @param {string} instanceId UUID OpenStack.
- * @returns {Promise<object|null>}
- */
-async function getSessionByInstanceId(instanceId) {
-  const normalizedInstanceId =
-    typeof instanceId === 'string'
-      ? instanceId.trim()
-      : '';
-
-  if (!normalizedInstanceId) {
-    return null;
-  }
-
-  const result = await database.query(
-    `
-      SELECT *
-      FROM sessions
-      WHERE instance_id = $1
-      ORDER BY created_at DESC
-      LIMIT 2
-    `,
-    [normalizedInstanceId]
-  );
-
-  if (result.rowCount > 1) {
-    throw new Error(
-      'Instance OpenStack associee a plusieurs sessions.'
-    );
-  }
-
-  return result.rows[0] || null;
-}
-/**
- * Vérifie qu'un utilisateur peut accéder à une session.
- *
- * @param {string} sessionId Identifiant de la session.
- * @param {string} userId Identifiant de l'utilisateur.
- * @param {string} tenantId Identifiant du tenant.
- * @returns {Promise<boolean>}
- */
-/**
- * Cree ou renouvelle le jeton d'enrollment d'un worker.
- *
- * Seul le SHA-256 du jeton est stocke en base.
- */
-async function issueWorkerEnrollment(
-  sessionId,
-  tokenHash,
-  expiresAt
-) {
-  const normalizedTokenHash =
-    typeof tokenHash === 'string'
-      ? tokenHash.trim().toLowerCase()
-      : '';
-
-  if (!/^[0-9a-f]{64}$/.test(normalizedTokenHash)) {
-    throw new Error(
-      'Hash du jeton enrollment invalide.'
-    );
-  }
-
-  const result = await database.query(
-    `
-      UPDATE sessions
-      SET
-        worker_enrollment_token_hash = $2,
-        worker_enrollment_issued_at = NOW(),
-        worker_enrollment_expires_at = $3,
-        worker_enrollment_consumed_at = NULL,
-        worker_enrollment_csr_sha256 = NULL,
-        worker_certificate_pem = NULL,
-        updated_at = NOW()
-      WHERE id = $1
-        AND status = 'provisioning'
-        AND destroyed_at IS NULL
-      RETURNING *
-    `,
-    [
-      sessionId,
-      normalizedTokenHash,
-      expiresAt,
-    ]
-  );
-
-  return result.rows[0] || null;
-}
-
-/**
- * Marque atomiquement un enrollment comme consomme.
- *
- * Le hash du jeton reste en base afin de pouvoir rendre
- * un retry identique idempotent si la reponse reseau est perdue.
- */
-async function consumeWorkerEnrollment(
-  sessionId,
-  tokenHash,
-  csrSha256,
-  certificatePem
-) {
-  const normalizedTokenHash =
-    typeof tokenHash === 'string'
-      ? tokenHash.trim().toLowerCase()
-      : '';
-
-  const normalizedCsrSha256 =
-    typeof csrSha256 === 'string'
-      ? csrSha256.trim().toLowerCase()
-      : '';
-
-  if (!/^[0-9a-f]{64}$/.test(normalizedTokenHash)) {
-    throw new Error(
-      'Hash du jeton enrollment invalide.'
-    );
-  }
-
-  if (!/^[0-9a-f]{64}$/.test(normalizedCsrSha256)) {
-    throw new Error(
-      'Hash CSR invalide.'
-    );
-  }
-
-  const result = await database.query(
-    `
-      UPDATE sessions
-      SET
-        worker_enrollment_consumed_at = NOW(),
-        worker_enrollment_csr_sha256 = $3,
-        worker_certificate_pem = $4,
-        updated_at = NOW()
-      WHERE id = $1
-        AND status = 'provisioning'
-        AND destroyed_at IS NULL
-        AND worker_enrollment_token_hash = $2
-        AND worker_enrollment_consumed_at IS NULL
-        AND worker_enrollment_expires_at > NOW()
-      RETURNING *
-    `,
-    [
-      sessionId,
-      normalizedTokenHash,
-      normalizedCsrSha256,
-      certificatePem,
-    ]
-  );
-
-  return result.rows[0] || null;
-}
 async function canUserAccessSession(
   sessionId,
   userId,
@@ -835,9 +668,6 @@ module.exports = {
   updateSessionStatus,
   updateSessionInfrastructure,
   getSessionById,
-  getSessionByInstanceId,
-  issueWorkerEnrollment,
-  consumeWorkerEnrollment,
   clearDestroyedSessionInfrastructureMetadata,
   canUserAccessSession,
   getSessionSecrets,

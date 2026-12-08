@@ -1,7 +1,7 @@
 {
-  "name": "terraform-ai-deployer",
+  "name": "prydena",
   "version": "1.0.0",
-  "description": "Interface Prydena pour déployer des workspaces IA avec Terraform",
+  "description": "Interface Prydena pour déployer des workspaces IA sur Kubernetes",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
@@ -10,11 +10,11 @@
     "test": "node --test tests/*.test.js"
   },
   "keywords": [
-    "terraform",
-    "openstack",
+    "kubernetes",
+    "ollama",
     "prydena",
     "ai",
-    "deployment"
+    "workspaces"
   ],
   "author": "Ezaslo",
   "license": "MIT",
@@ -25,7 +25,7 @@
     "body-parser": "^2.2.1",
     "cors": "^2.8.5",
     "dotenv": "^17.4.2",
-    "express": "^4.22.1",
+    "express": "^4.22.3",
     "express-rate-limit": "^8.6.0",
     "helmet": "^8.3.0",
     "nodemailer": "^10.6.4",

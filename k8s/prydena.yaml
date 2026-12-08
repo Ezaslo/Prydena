@@ -1,0 +1,115 @@
+# Application Prydena dans le cluster.
+#
+# Prerequis :
+#   kubectl apply -f k8s/rbac.yaml
+#   kubectl -n prydena create secret generic prydena-env --from-env-file=.env
+#
+# PostgreSQL n'est pas fourni : DATABASE_URL (dans .env) doit pointer vers
+# une base accessible depuis le cluster.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: prydena-data
+  namespace: prydena
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prydena
+  namespace: prydena
+  labels:
+    app.kubernetes.io/name: prydena
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: prydena
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: prydena
+    spec:
+      serviceAccountName: prydena
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: prydena
+          image: prydena:production
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3001
+            - name: proxy
+              containerPort: 3002
+          envFrom:
+            - secretRef:
+                name: prydena-env
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: PORT
+              value: "3001"
+            - name: SESSION_PROXY_PORT
+              value: "3002"
+            - name: PRYDENA_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: PRYDENA_DATA_DIR
+              value: /app/data
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+          volumeMounts:
+            - name: data
+              mountPath: /app/data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: prydena-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prydena
+  namespace: prydena
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: prydena
+  ports:
+    - name: http
+      port: 3001
+      targetPort: http
+    - name: proxy
+      port: 3002
+      targetPort: proxy
