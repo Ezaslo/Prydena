@@ -32,7 +32,7 @@ COPY package.json package-lock.json ./
 
 RUN npm ci --omit=dev
 
-# Copie de Privalyse
+# Copie de Prydena
 COPY --chown=node:node . .
 
 # Les dossiers Terraform de chaque session seront persistés

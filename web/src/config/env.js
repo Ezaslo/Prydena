@@ -150,14 +150,12 @@ const terraformDirectory = path.resolve(
 );
 
 const adminToken = readEnv(
-  'PRIVALYSE_ADMIN_TOKEN',
-  'TERMINIATOR_ADMIN_TOKEN'
+  'PRYDENA_ADMIN_TOKEN',
 );
 
 const allowedOrigins = new Set(
   readEnv(
-    'PRIVALYSE_ALLOWED_ORIGINS',
-    'TERMINIATOR_ALLOWED_ORIGINS',
+    'PRYDENA_ALLOWED_ORIGINS',
     `http://localhost:${port},http://127.0.0.1:${port}`
   )
     .split(',')
@@ -167,7 +165,7 @@ const allowedOrigins = new Set(
 
 const publicBaseUrl = normalizeBaseUrl(
   readEnv(
-    'PRIVALYSE_PUBLIC_URL',
+    'PRYDENA_PUBLIC_URL',
     null,
     `http://localhost:${port}`
   )
@@ -175,7 +173,7 @@ const publicBaseUrl = normalizeBaseUrl(
 
 const proxyBaseUrl = normalizeBaseUrl(
   readEnv(
-    'PRIVALYSE_PROXY_URL',
+    'PRYDENA_PROXY_URL',
     null,
     `http://localhost:${proxyPort}`
   )
@@ -200,7 +198,7 @@ const config = {
 
   stateFile: path.join(
     terraformDirectory,
-    '.terminiator-state.json'
+    '.prydena-state.json'
   ),
 
   admin: {
@@ -215,7 +213,7 @@ const config = {
  auth: {
   cookieName: (
     process.env.AUTH_COOKIE_NAME ||
-    'privalyse_session'
+    'prydena_session'
   ).trim(),
 
   cookieDomain: (
@@ -240,7 +238,7 @@ const config = {
 
     issuer: (
       process.env.MFA_ISSUER ||
-      'Privalyse'
+      'Prydena'
     ).trim(),
 
     challengeTtlSeconds: parseBoundedInteger(
@@ -310,67 +308,67 @@ const config = {
 
   workerPki: {
     opensslBinary: (
-      process.env.PRIVALYSE_OPENSSL_BIN ||
+      process.env.PRYDENA_OPENSSL_BIN ||
       'openssl'
     ).trim(),
 
     serverCaKeyPath: (
-      process.env.PRIVALYSE_WORKER_SERVER_CA_KEY ||
+      process.env.PRYDENA_WORKER_SERVER_CA_KEY ||
       ''
     ).trim(),
 
     serverCaCertPath: (
-      process.env.PRIVALYSE_WORKER_SERVER_CA_CERT ||
+      process.env.PRYDENA_WORKER_SERVER_CA_CERT ||
       ''
     ).trim(),
 
     clientCaCertPath: (
-      process.env.PRIVALYSE_BACKEND_CLIENT_CA_CERT ||
+      process.env.PRYDENA_BACKEND_CLIENT_CA_CERT ||
       ''
     ).trim(),
 
     backendClientCertPath: (
-      process.env.PRIVALYSE_BACKEND_CLIENT_CERT ||
+      process.env.PRYDENA_BACKEND_CLIENT_CERT ||
       ''
     ).trim(),
 
     backendClientKeyPath: (
-      process.env.PRIVALYSE_BACKEND_CLIENT_KEY ||
+      process.env.PRYDENA_BACKEND_CLIENT_KEY ||
       ''
     ).trim(),
   },
   workspace: {
-    // Profil GPU golden Privalyse.
+    // Profil GPU golden Prydena.
     instanceType: (
-      process.env.PRIVALYSE_GPU_FLAVOR ||
+      process.env.PRYDENA_GPU_FLAVOR ||
       'nvl4-a16-ram32-disk80-perf2'
     ).trim(),
 
     // Choix logique envoyé à Terraform.
     aiChoice: (
-      process.env.PRIVALYSE_AI_CHOICE ||
+      process.env.PRYDENA_AI_CHOICE ||
       'qwen-mini'
     ).trim(),
 
     // Modèle Ollama CPU réel.
     ollamaModel: (
-      process.env.PRIVALYSE_OLLAMA_MODEL ||
+      process.env.PRYDENA_OLLAMA_MODEL ||
       'qwen2.5:0.5b'
     ).trim(),
 
     imageName: (
-      process.env.PRIVALYSE_IMAGE_NAME ||
-      'privalyse-gpu-golden-final-2026-09-15'
+      process.env.PRYDENA_IMAGE_NAME ||
+      'prydena-gpu-golden-final-2026-09-15'
     ).trim(),
 
     networkName: (
-      process.env.PRIVALYSE_NETWORK_NAME ||
+      process.env.PRYDENA_NETWORK_NAME ||
       'ext-net1'
     ).trim(),
 
     rootVolumeSizeGb: parseBoundedInteger(
-      process.env.PRIVALYSE_ROOT_VOLUME_GB,
-      'PRIVALYSE_ROOT_VOLUME_GB',
+      process.env.PRYDENA_ROOT_VOLUME_GB,
+      'PRYDENA_ROOT_VOLUME_GB',
       30,
       500,
       80
@@ -382,19 +380,18 @@ const config = {
     ).trim(),
 
     sshKeypairName: (
-      process.env.PRIVALYSE_SSH_KEYPAIR_NAME ||
+      process.env.PRYDENA_SSH_KEYPAIR_NAME ||
       ''
     ).trim(),
 
     sshAdminCidr: (
-      process.env.PRIVALYSE_SSH_ADMIN_CIDR ||
+      process.env.PRYDENA_SSH_ADMIN_CIDR ||
       ''
     ).trim(),
 
     owuiEmail: readEnv(
-      'PRIVALYSE_OWUI_EMAIL',
-      'TERMINIATOR_OWUI_EMAIL',
-      'admin@privalyse.local'
+      'PRYDENA_OWUI_EMAIL',
+      'admin@prydena.local'
     ),
   },
 };

@@ -41,12 +41,12 @@ async function checkAuthentication() {
       );
     }
 
-    window.terminiatorAuth =
+    window.prydenaAuth =
       authentication;
 
     document.dispatchEvent(
       new CustomEvent(
-        'terminiator:authenticated',
+        'prydena:authenticated',
         {
           detail: authentication,
         }

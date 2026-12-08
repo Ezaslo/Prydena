@@ -1,9 +1,9 @@
-name: TerminIAtor CD
+name: Prydena CD
 
 on:
   workflow_run:
     workflows:
-      - "TerminIAtor CI"
+      - "Prydena CI"
     types:
       - completed
     branches:
@@ -41,7 +41,7 @@ jobs:
           ssh "enzo@$PROD_HOST" 'bash -s' <<'REMOTE'
           set -Eeuo pipefail
 
-          cd /opt/privalyse-git
+          cd /opt/prydena-git
 
           rollback() {
             status=$?
@@ -49,9 +49,9 @@ jobs:
 
             echo "Deployment failed. Rolling back application image..."
 
-            if docker image inspect privalyse:rollback >/dev/null 2>&1; then
-              docker tag privalyse:rollback privalyse:production
-              docker compose up -d --no-deps --no-build --force-recreate privalyse
+            if docker image inspect prydena:rollback >/dev/null 2>&1; then
+              docker tag prydena:rollback prydena:production
+              docker compose up -d --no-deps --no-build --force-recreate prydena
               echo "Application image rolled back."
             else
               echo "No rollback image available."
@@ -68,17 +68,17 @@ jobs:
           echo "Deploying $DEPLOY_SHA"
 
           # Keep the currently running application image as the rollback target.
-          docker image inspect privalyse:production >/dev/null
-          docker tag privalyse:production privalyse:rollback
+          docker image inspect prydena:production >/dev/null
+          docker tag prydena:production prydena:rollback
 
           trap rollback ERR
 
           git archive "$DEPLOY_SHA" Dockerfile web | tar -x -C "$DEPLOY_DIR"
 
-          docker build             -t privalyse:production             -f "$DEPLOY_DIR/Dockerfile"             "$DEPLOY_DIR/web"
+          docker build             -t prydena:production             -f "$DEPLOY_DIR/Dockerfile"             "$DEPLOY_DIR/web"
 
-          docker compose run --rm --no-deps -T privalyse node src/database/migrate.js </dev/null
-          docker compose up -d --no-deps --no-build --force-recreate privalyse
+          docker compose run --rm --no-deps -T prydena node src/database/migrate.js </dev/null
+          docker compose up -d --no-deps --no-build --force-recreate prydena
 
           healthy=false
           for attempt in $(seq 1 30); do
@@ -91,7 +91,7 @@ jobs:
 
           if [ "$healthy" != "true" ]; then
             echo "Local health check failed."
-            docker compose logs --tail=100 privalyse
+            docker compose logs --tail=100 prydena
             false
           fi
 

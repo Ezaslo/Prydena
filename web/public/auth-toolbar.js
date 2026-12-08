@@ -1,12 +1,12 @@
 function displayAuthenticationToolbar(authentication) {
-  if (!authentication?.user || document.getElementById('terminiator-auth-toolbar')) {
+  if (!authentication?.user || document.getElementById('prydena-auth-toolbar')) {
     return;
   }
 
   const user = authentication.user;
   const isAdminPage = window.location.pathname === '/admin.html';
   const toolbar = document.createElement('div');
-  toolbar.id = 'terminiator-auth-toolbar';
+  toolbar.id = 'prydena-auth-toolbar';
   toolbar.innerHTML = `
     <button type="button" class="account-trigger" aria-haspopup="menu" aria-expanded="false">
       <span class="account-avatar" aria-hidden="true"></span>
@@ -14,7 +14,7 @@ function displayAuthenticationToolbar(authentication) {
       <span class="account-chevron" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m7 9 5 5 5-5"/></svg></span>
     </button>
     <div class="account-menu" role="menu" hidden>
-      <a class="terminiator-admin-link" href="/admin.html" role="menuitem" hidden>
+      <a class="prydena-admin-link" href="/admin.html" role="menuitem" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 14 5l2.5-.2 1 2.2 2.1 1.4-.7 2.4.7 2.4-2.1 1.4-1 2.2-2.5-.2-2 1.5-2-1.5-2.5.2-1-2.2-2.1-1.4.7-2.4-.7-2.4L4.5 7l1-2.2L8 5l2-1.5Z"/><circle cx="12" cy="12" r="2.5"/></svg>
         <span>Administration</span>
       </a>
@@ -29,7 +29,7 @@ function displayAuthenticationToolbar(authentication) {
   const accountAvatar = toolbar.querySelector('.account-avatar');
   const emailElement = toolbar.querySelector('.account-copy strong');
   const roleElement = toolbar.querySelector('.account-copy small');
-  const adminLink = toolbar.querySelector('.terminiator-admin-link');
+  const adminLink = toolbar.querySelector('.prydena-admin-link');
   const adminNavLink = document.getElementById('adminNavLink');
   const logoutButton = toolbar.querySelector('.logout-button');
   const displayName = user.name || user.email || 'Compte utilisateur';
@@ -112,10 +112,10 @@ function displayAuthenticationToolbar(authentication) {
   }
 }
 
-document.addEventListener('terminiator:authenticated', (event) => {
+document.addEventListener('prydena:authenticated', (event) => {
   displayAuthenticationToolbar(event.detail);
 });
 
-if (window.terminiatorAuth) {
-  displayAuthenticationToolbar(window.terminiatorAuth);
+if (window.prydenaAuth) {
+  displayAuthenticationToolbar(window.prydenaAuth);
 }

@@ -1,7 +1,7 @@
 variable "project" {
-  description = "Nom technique du projet Privalyse"
+  description = "Nom technique du projet Prydena"
   type        = string
-  default     = "privalyse"
+  default     = "prydena"
 }
 
 variable "openstack_region" {
@@ -17,9 +17,9 @@ variable "external_network_name" {
 }
 
 variable "image_name" {
-  description = "Nom exact de l'image golden GPU Privalyse"
+  description = "Nom exact de l'image golden GPU Prydena"
   type        = string
-  default     = "privalyse-gpu-golden-final-2026-09-15"
+  default     = "prydena-gpu-golden-final-2026-09-15"
 }
 
 variable "workspace_name" {
@@ -63,7 +63,7 @@ variable "root_volume_size_gb" {
 }
 
 variable "allowed_cidr" {
-  description = "IP publique du backend TerminIAtor au format CIDR, idealement /32"
+  description = "IP publique du backend Prydena au format CIDR, idealement /32"
   type        = string
 
   validation {

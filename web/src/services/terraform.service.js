@@ -23,7 +23,7 @@ function buildTerraformEnvironment(
 /**
  * Resout le dossier dans lequel Terraform doit etre execute.
  *
- * workingDirectory est le nom utilise par Privalyse.
+ * workingDirectory est le nom utilise par Prydena.
  * cwd reste accepte pour compatibilite.
  *
  * @param {object} options Options d'execution.

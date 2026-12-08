@@ -43,4 +43,4 @@
 [35msrc/repositories/mfa.repository.js[m[36m:[m[32m19[m[36m:[masync function consumeRecoveryCode({ userId, codeHash }, client) { const r = await getExecutor(client).query('UPDATE user_mfa_[1;31mrecover[my_codes SET used_at=NOW() WHERE user_id=$1 AND code_hash=$2 AND used_at IS NULL RETURNING *', [userId,codeHash]); return r.rows[0] || null; }
 [35msrc/repositories/mfa.repository.js[m[36m:[m[32m20[m[36m:[masync function deleteRecoveryCodes(userId, client) { await getExecutor(client).query('DELETE FROM user_mfa_[1;31mrecover[my_codes WHERE user_id=$1', [userId]); }
 [35msrc/routes/auth.routes.js[m[36m:[m[32m14[m[36m:[mrouter.post('/mfa/[1;31mrecover[my', validationMiddleware.validateRecoveryLogin, mfaController.useRecoveryCode);
-[35msrc/services/mfa.service.js[m[36m:[m[32m51[m[36m:[m  return crypto.createHash('sha256').update(`terminiator:mfa-[1;31mrecover[my:${normalizeRecoveryCode(code)}`, 'utf8').digest('hex');
+[35msrc/services/mfa.service.js[m[36m:[m[32m51[m[36m:[m  return crypto.createHash('sha256').update(`prydena:mfa-[1;31mrecover[my:${normalizeRecoveryCode(code)}`, 'utf8').digest('hex');

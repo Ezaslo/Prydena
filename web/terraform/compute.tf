@@ -45,7 +45,7 @@ resource "openstack_compute_instance_v2" "ai_host" {
   metadata = {
     project         = var.project
     workspace       = var.workspace_slug
-    managed_by      = "privalyse"
+    managed_by      = "prydena"
     compute_profile = "gpu"
     session_ttl_h   = tostring(var.session_ttl_hours)
   }

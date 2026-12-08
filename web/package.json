@@ -1,7 +1,7 @@
 {
   "name": "terraform-ai-deployer",
   "version": "1.0.0",
-  "description": "Interface Privalyse pour déployer des workspaces IA avec Terraform",
+  "description": "Interface Prydena pour déployer des workspaces IA avec Terraform",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
@@ -12,7 +12,7 @@
   "keywords": [
     "terraform",
     "openstack",
-    "privalyse",
+    "prydena",
     "ai",
     "deployment"
   ],

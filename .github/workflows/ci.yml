@@ -1,4 +1,4 @@
-name: TerminIAtor CI
+name: Prydena CI
 
 on:
   push:
@@ -99,7 +99,7 @@ jobs:
           persist-credentials: false
 
       - name: Build Docker image
-        run: docker build --file Dockerfile --tag terminiator-ci:${{ github.sha }} web
+        run: docker build --file Dockerfile --tag prydena-ci:${{ github.sha }} web
 
   compose-config:
     name: Docker Compose configuration
@@ -175,13 +175,13 @@ jobs:
       postgres:
         image: postgres:17-bookworm
         env:
-          POSTGRES_DB: terminiator_ci
-          POSTGRES_USER: terminiator_ci
+          POSTGRES_DB: prydena_ci
+          POSTGRES_USER: prydena_ci
           POSTGRES_PASSWORD: ci-only-password
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U terminiator_ci -d terminiator_ci"
+          --health-cmd "pg_isready -U prydena_ci -d prydena_ci"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
@@ -190,7 +190,7 @@ jobs:
       NODE_ENV: test
       PORT: 3001
       SESSION_PROXY_PORT: 3002
-      DATABASE_URL: postgresql://terminiator_ci:ci-only-password@127.0.0.1:5432/terminiator_ci
+      DATABASE_URL: postgresql://prydena_ci:ci-only-password@127.0.0.1:5432/prydena_ci
       DATABASE_SSL: false
       MFA_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 
@@ -218,8 +218,8 @@ jobs:
       - name: Start application
         working-directory: web
         run: |
-          node server.js > "$RUNNER_TEMP/terminiator-server.log" 2>&1 &
-          echo "$!" > "$RUNNER_TEMP/terminiator-server.pid"
+          node server.js > "$RUNNER_TEMP/prydena-server.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/prydena-server.pid"
 
       - name: Check health endpoints
         run: |
@@ -235,6 +235,6 @@ jobs:
       - name: Stop application
         if: always()
         run: |
-          if test -f "$RUNNER_TEMP/terminiator-server.pid"; then
-            kill "$(cat "$RUNNER_TEMP/terminiator-server.pid")" 2>/dev/null || true
+          if test -f "$RUNNER_TEMP/prydena-server.pid"; then
+            kill "$(cat "$RUNNER_TEMP/prydena-server.pid")" 2>/dev/null || true
           fi

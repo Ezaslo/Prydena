@@ -10,18 +10,18 @@ packages:
   - docker.io
 
 write_files:
-  - path: /opt/privalyse/bootstrap.sh
+  - path: /opt/prydena/bootstrap.sh
     permissions: "0700"
     content: |
       #!/usr/bin/env bash
       set -euo pipefail
 
-      LOG_FILE="/var/log/privalyse-bootstrap.log"
+      LOG_FILE="/var/log/prydena-bootstrap.log"
 
       exec > >(tee -a "$LOG_FILE") 2>&1
 
       echo "========================================"
-      echo "Privalyse workspace bootstrap"
+      echo "Prydena workspace bootstrap"
       echo "Mode: CPU"
       echo "========================================"
 
@@ -134,25 +134,25 @@ write_files:
         exit 1
       fi
 
-      mkdir -p /var/lib/privalyse
+      mkdir -p /var/lib/prydena
 
-      cat > /var/lib/privalyse/workspace-info <<EOF
+      cat > /var/lib/prydena/workspace-info <<EOF
       status=ready
       compute_profile=cpu
       ollama_model=${ollama_model}
       openwebui_port=3000
       EOF
 
-      touch /var/lib/privalyse/bootstrap-success
+      touch /var/lib/prydena/bootstrap-success
 
       echo "========================================"
-      echo "Workspace Privalyse pret"
+      echo "Workspace Prydena pret"
       echo "Mode: CPU"
       echo "Modele: ${ollama_model}"
       echo "OpenWebUI: http://127.0.0.1:3000"
       echo "========================================"
 
 runcmd:
-  - [bash, /opt/privalyse/bootstrap.sh]
+  - [bash, /opt/prydena/bootstrap.sh]
 
-final_message: "Bootstrap Privalyse termine"
+final_message: "Bootstrap Prydena termine"

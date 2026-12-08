@@ -51,12 +51,12 @@ async function seedDemoUser() {
 
   const tenant =
     await tenantRepository.findTenantBySlug(
-      'terminiator-demo'
+      'prydena-demo'
     );
 
   if (!tenant) {
     throw new Error(
-      'Le tenant terminiator-demo est introuvable. Lance d’abord seed-demo-tenant.js'
+      'Le tenant prydena-demo est introuvable. Lance d’abord seed-demo-tenant.js'
     );
   }
 

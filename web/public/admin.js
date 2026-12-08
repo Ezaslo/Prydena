@@ -1190,10 +1190,10 @@ usageHourlyRateInput?.addEventListener(
   }
 );
 
-document.addEventListener('terminiator:authenticated', (event) => {
+document.addEventListener('prydena:authenticated', (event) => {
   loadAdministrationPage(event.detail);
 });
 
-if (window.terminiatorAuth) {
-  loadAdministrationPage(window.terminiatorAuth);
+if (window.prydenaAuth) {
+  loadAdministrationPage(window.prydenaAuth);
 }

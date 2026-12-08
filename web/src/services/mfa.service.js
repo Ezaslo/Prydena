@@ -48,7 +48,7 @@ function normalizeRecoveryCode(code) {
   return typeof code === 'string' ? code.replace(/[\s-]/g, '').toUpperCase() : '';
 }
 function hashRecoveryCode(code) {
-  return crypto.createHash('sha256').update(`terminiator:mfa-recovery:${normalizeRecoveryCode(code)}`, 'utf8').digest('hex');
+  return crypto.createHash('sha256').update(`prydena:mfa-recovery:${normalizeRecoveryCode(code)}`, 'utf8').digest('hex');
 }
 function generateRecoveryCodes() {
   return Array.from({ length: 10 }, () => {

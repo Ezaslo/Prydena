@@ -1,4 +1,4 @@
-# Privalyse
+# Prydena
 
 > Plateforme web de déploiement et de gestion de workspaces IA privés et temporaires sur OpenStack.
 
@@ -8,7 +8,7 @@
 [![OpenStack](https://img.shields.io/badge/OpenStack-API-ED1944?logo=openstack&logoColor=white)](https://www.openstack.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/license/mit)
 
-Privalyse fournit une interface web Express pour authentifier des utilisateurs, stocker les tenants, utilisateurs, groupes et sessions dans PostgreSQL, puis piloter Terraform afin de provisionner une VM OpenStack. La VM initialise Ollama et OpenWebUI, et constitue un workspace IA temporaire pouvant être détruit à la fin de sa durée de vie.
+Prydena fournit une interface web Express pour authentifier des utilisateurs, stocker les tenants, utilisateurs, groupes et sessions dans PostgreSQL, puis piloter Terraform afin de provisionner une VM OpenStack. La VM initialise Ollama et OpenWebUI, et constitue un workspace IA temporaire pouvant être détruit à la fin de sa durée de vie.
 
 Le dépôt contient un MVP fonctionnel : l'application orchestre les opérations Terraform et affiche leur progression, mais la disponibilité réelle d'OpenStack, de PostgreSQL, de Terraform, de Docker dans la VM et du modèle Ollama dépend de l'environnement d'exécution.
 
@@ -44,12 +44,12 @@ Le dépôt contient un MVP fonctionnel : l'application orchestre les opérations
 
 ## 1. Fonctionnement général
 
-1. L'utilisateur se connecte à Privalyse.
+1. L'utilisateur se connecte à Prydena.
 2. Il configure le nom, le mode individuel ou équipe et la durée du workspace.
-3. Privalyse crée une session PostgreSQL et lance Terraform dans `web/terraform`.
+3. Prydena crée une session PostgreSQL et lance Terraform dans `web/terraform`.
 4. Terraform crée une instance OpenStack et une règle réseau pour le workspace.
 5. Le cloud-init installe Docker, Ollama et OpenWebUI, puis télécharge le modèle configuré.
-6. Privalyse suit les logs et expose l'accès OpenWebUI via son proxy.
+6. Prydena suit les logs et expose l'accès OpenWebUI via son proxy.
 7. La session peut être supprimée manuellement ou automatiquement à expiration.
 
 ## 2. Fonctionnalités
@@ -69,7 +69,7 @@ Le dépôt contient un MVP fonctionnel : l'application orchestre les opérations
 
 ```mermaid
 flowchart LR
-    U[Utilisateur] --> P[Privalyse Node.js / Express]
+    U[Utilisateur] --> P[Prydena Node.js / Express]
     P --> DB[(PostgreSQL)]
     P --> T[Terraform]
     T --> OS[OpenStack / Infomaniak]
@@ -95,7 +95,7 @@ Terraform utilise `web/terraform` comme configuration. Le service Node.js exécu
 À la racine du dépôt :
 
 ```powershell
-cd C:\Users\Enzo\Documents\TerminIAtor-clean
+cd C:\Users\Enzo\Documents\Prydena-clean
 Copy-Item .env.example .env
 cd web
 npm install
@@ -108,7 +108,7 @@ Complétez ensuite `.env`. Le fichier `.env` racine est chargé par `web/src/con
 Créez une base PostgreSQL, puis renseignez une URL complète :
 
 ```dotenv
-DATABASE_URL=postgresql://privalyse:mot-de-passe@127.0.0.1:5432/terminiator
+DATABASE_URL=postgresql://prydena:mot-de-passe@127.0.0.1:5432/prydena
 DATABASE_SSL=false
 ```
 
@@ -122,11 +122,11 @@ Les migrations créent les tables applicatives et `schema_migrations` enregistre
 NODE_ENV=development
 PORT=3001
 SESSION_PROXY_PORT=3002
-TERMINIATOR_ALLOWED_ORIGINS=http://localhost:3001,http://127.0.0.1:3001
-AUTH_COOKIE_NAME=terminiator_session
+PRYDENA_ALLOWED_ORIGINS=http://localhost:3001,http://127.0.0.1:3001
+AUTH_COOKIE_NAME=prydena_session
 AUTH_SESSION_HOURS=8
 MFA_ENCRYPTION_KEY=
-MFA_ISSUER=TerminIAtor
+MFA_ISSUER=Prydena
 MFA_CHALLENGE_TTL_SECONDS=300
 MFA_MAX_ATTEMPTS=5
 ```
@@ -155,7 +155,7 @@ OS_REGION_NAME=dc4-a
 TF_VAR_allowed_cidr=203.0.113.10/32
 ```
 
-Les valeurs par défaut sont notamment le flavor `a4-ram8-disk0`, l'image `Ubuntu 24.04 LTS Noble Numbat`, le réseau `ext-net1`, un volume racine de 40 Gio et le modèle Ollama `qwen2.5:0.5b`. Elles peuvent être ajustées avec les variables `PRIVALYSE_CPU_FLAVOR`, `PRIVALYSE_IMAGE_NAME`, `PRIVALYSE_NETWORK_NAME`, `PRIVALYSE_ROOT_VOLUME_GB` et `PRIVALYSE_OLLAMA_MODEL`.
+Les valeurs par défaut sont notamment le flavor `a4-ram8-disk0`, l'image `Ubuntu 24.04 LTS Noble Numbat`, le réseau `ext-net1`, un volume racine de 40 Gio et le modèle Ollama `qwen2.5:0.5b`. Elles peuvent être ajustées avec les variables `PRYDENA_CPU_FLAVOR`, `PRYDENA_IMAGE_NAME`, `PRYDENA_NETWORK_NAME`, `PRYDENA_ROOT_VOLUME_GB` et `PRYDENA_OLLAMA_MODEL`.
 
 ## 8. OpenStack / Infomaniak
 
@@ -168,7 +168,7 @@ Le provider est défini dans `web/terraform/provider.tf`. Le projet attend une a
 Depuis `web` :
 
 ```powershell
-cd C:\Users\Enzo\Documents\TerminIAtor-clean\web
+cd C:\Users\Enzo\Documents\Prydena-clean\web
 node src/database/migrate.js
 ```
 
@@ -180,7 +180,7 @@ Les huit migrations actuelles couvrent le schéma initial, les sessions d'authen
 node src/database/seed-demo-tenant.js
 ```
 
-Le seed crée `TerminIAtor Demo` avec le slug `terminiator-demo`, s'il n'existe pas déjà.
+Le seed crée `Prydena Demo` avec le slug `prydena-demo`, s'il n'existe pas déjà.
 
 ## 11. Création du premier administrateur
 
@@ -190,7 +190,7 @@ Définissez `DEMO_ADMIN_EMAIL` et `DEMO_ADMIN_PASSWORD` dans `.env`, puis exécu
 node src/database/seed-demo-user.js
 ```
 
-Le script crée un utilisateur `owner` dans le tenant `terminiator-demo` et ne recrée pas un email déjà présent. Ne publiez jamais le mot de passe, son hash ou les secrets `.env`.
+Le script crée un utilisateur `owner` dans le tenant `prydena-demo` et ne recrée pas un email déjà présent. Ne publiez jamais le mot de passe, son hash ou les secrets `.env`.
 
 ## 12. Validation
 
@@ -206,7 +206,7 @@ npm test
 ## 13. Démarrage
 
 ```powershell
-cd C:\Users\Enzo\Documents\TerminIAtor-clean\web
+cd C:\Users\Enzo\Documents\Prydena-clean\web
 npm start
 ```
 
@@ -226,7 +226,7 @@ Le cycle affiché est : configuration, provisioning, utilisation et destruction.
 
 ## 17. Accès OpenWebUI
 
-Le cloud-init démarre Ollama sur le réseau Docker interne, télécharge le modèle configuré et démarre OpenWebUI sur le port 3000 de la VM. Privalyse expose l'accès via son proxy de session.
+Le cloud-init démarre Ollama sur le réseau Docker interne, télécharge le modèle configuré et démarre OpenWebUI sur le port 3000 de la VM. Prydena expose l'accès via son proxy de session.
 
 Le modèle par défaut est `qwen2.5:0.5b`. Les variables Terraform `open_webui_image`, `owui_name`, `owui_email`, `owui_password` et `webui_secret_key` configurent OpenWebUI ; les valeurs sensibles doivent rester dans l'environnement Terraform.
 

@@ -1,6 +1,6 @@
 openstack_region     = "CHANGE_ME_REGION"
 external_network_name = "CHANGE_ME_NETWORK"
-image_name            = "privalyse-gpu-golden-final-2026-09-15"
+image_name            = "prydena-gpu-golden-final-2026-09-15"
 instance_type         = "CHANGE_ME_FLAVOR"
 allowed_cidr          = "203.0.113.10/32"
 webui_secret_key      = "A_FOURNIR_PAR_VARIABLE_D_ENVIRONNEMENT"

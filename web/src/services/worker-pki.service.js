@@ -166,7 +166,7 @@ async function signWorkerCsr({
     normalizeCsrPem(csrPem);
 
   const expectedSubject =
-    `CN=privalyse-worker-${uuid}`;
+    `CN=prydena-worker-${uuid}`;
 
   const csrSha256 =
     crypto
@@ -181,7 +181,7 @@ async function signWorkerCsr({
     await fs.promises.mkdtemp(
       path.join(
         os.tmpdir(),
-        'privalyse-worker-pki-'
+        'prydena-worker-pki-'
       )
     );
 

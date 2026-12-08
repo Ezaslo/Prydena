@@ -7,7 +7,7 @@ let activeSessionCardContext = null;
 let serverClockOffsetMs = 0;
 let lastSubmittedSession = null;
 const CURRENT_SESSION_STORAGE_KEY =
-  'privalyse_current_session_id';
+  'prydena_current_session_id';
 
 function readStoredCurrentSessionId() {
   try {

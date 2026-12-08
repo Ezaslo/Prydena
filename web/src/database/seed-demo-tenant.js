@@ -5,7 +5,7 @@ const tenantRepository = require(
 );
 
 async function seedDemoTenant() {
-  const slug = 'terminiator-demo';
+  const slug = 'prydena-demo';
 
   const existingTenant =
     await tenantRepository.findTenantBySlug(
@@ -23,7 +23,7 @@ async function seedDemoTenant() {
 
   const tenant =
     await tenantRepository.createTenant({
-      name: 'TerminIAtor Demo',
+      name: 'Prydena Demo',
       slug,
     });
 

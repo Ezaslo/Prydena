@@ -44,7 +44,7 @@ async function sendPasswordEmail({
     from,
     to,
     subject:
-      'Votre mot de passe Privalyse',
+      'Votre mot de passe Prydena',
     text:
       `Votre nouveau mot de passe est : ${password}`,
   });

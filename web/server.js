@@ -339,7 +339,7 @@ const PROVISIONING_TIMEOUT_MS =
   15 * 60 * 1000;
 const READINESS_RETRY_DELAY_MS = 5000;
 const READINESS_HTTP_TIMEOUT_MS = 4000;
-const PROXY_COOKIE_NAME = 'privalyse_launch_token';
+const PROXY_COOKIE_NAME = 'prydena_launch_token';
 
 // Les destructions Terraform sont sérialisées globalement.
 // Les déploiements peuvent rester parallèles, mais deux `terraform destroy`
@@ -419,7 +419,7 @@ const DEFAULT_DEPLOYMENT_CONFIG = Object.freeze({
   trustedGroupsHeader: 'X-User-Groups',
   trustedRoleHeader: 'X-User-Role',
 
-  owuiName: 'Privalyse',
+  owuiName: 'Prydena',
 
   owuiEmail:
     config.workspace.owuiEmail
@@ -431,7 +431,7 @@ function requireAdminToken(req, res, next) {
   }
 
   const provided =
-    req.get('X-Privalyse-Admin-Token') || '';
+    req.get('X-Prydena-Admin-Token') || '';
 
   if (provided === ADMIN_TOKEN) {
     next();
@@ -441,7 +441,7 @@ function requireAdminToken(req, res, next) {
   res.status(401).json({
     ok: false,
     error:
-      'Token administrateur Privalyse invalide ou manquant'
+      'Token administrateur Prydena invalide ou manquant'
   });
 }
 
@@ -1209,7 +1209,7 @@ app.get(
     ) {
       return res.status(401).json({
         ok: false,
-        error: 'Token administrateur Privalyse invalide ou manquant'
+        error: 'Token administrateur Prydena invalide ou manquant'
       });
     }
 
@@ -2377,7 +2377,7 @@ async function resolveAuthorizedProxyContext(
 
   // Le cookie de lancement est la preuve d'acces utilisee par la
   // passerelle apres /launch/:token. Il a deja ete emis uniquement
-  // apres authentification Privalyse + controle des droits en base.
+  // apres authentification Prydena + controle des droits en base.
   // On ne depend donc pas du cookie de login sur le port du proxy.
   if (
     !launchEntry ||
@@ -2442,15 +2442,15 @@ async function resolveAuthorizedProxyContext(
   };
 }
 
-function stripPrivalyseRoutingQuery(requestUrl) {
+function stripPrydenaRoutingQuery(requestUrl) {
   try {
     const parsed = new URL(
       requestUrl || '/',
-      'http://privalyse.local'
+      'http://prydena.local'
     );
 
     parsed.searchParams.delete(
-      'privalyse_session'
+      'prydena_session'
     );
 
     return (
@@ -2614,7 +2614,7 @@ async function proxyRequestToOpenWebUi(
           ''
         ) || '/'
       )
-    : stripPrivalyseRoutingQuery(
+    : stripPrydenaRoutingQuery(
         req.originalUrl
       );
 
@@ -2772,7 +2772,7 @@ async function proxyUpgradeToOpenWebUi(
           ''
         ) || '/'
       )
-    : stripPrivalyseRoutingQuery(
+    : stripPrydenaRoutingQuery(
         req.url
       );
 
@@ -2928,7 +2928,7 @@ async function waitForIaReady(
   );
 
   pushLog(
-    `Attente du workspace Privalyse sur ${healthzUrl} ` +
+    `Attente du workspace Prydena sur ${healthzUrl} ` +
     `(deadline provisioning dans ~${Math.ceil(initialRemainingMs / 60000)} min, ` +
     `modele=${expectedModel || 'n/a'})`,
     'info'
@@ -2968,7 +2968,7 @@ async function waitForIaReady(
       );
 
       pushLog(
-        `Workspace Privalyse pret sur ${healthzUrl}`,
+        `Workspace Prydena pret sur ${healthzUrl}`,
         'ia-ready'
       );
 
@@ -3031,7 +3031,7 @@ async function waitForIaReady(
   }
 
   pushLog(
-    'Workspace Privalyse indisponible avant la deadline de provisioning de 15 minutes',
+    'Workspace Prydena indisponible avant la deadline de provisioning de 15 minutes',
     'error'
   );
 
@@ -3720,7 +3720,7 @@ if (ipOutput.status === 0) {
       await openstackService.setServerMetadata(
         instanceId,
         {
-          privalyse_enrollment_token:
+          prydena_enrollment_token:
             workerEnrollmentToken,
         }
       );
@@ -4652,7 +4652,7 @@ proxyApp.get(
       );
 
       const redirectPath =
-        `/?privalyse_session=${encodeURIComponent(
+        `/?prydena_session=${encodeURIComponent(
           launchEntry.sessionId
         )}`;
 
@@ -4676,7 +4676,7 @@ proxyApp.get(
   <head>
     <meta charset="utf-8" />
     <meta http-equiv="refresh" content="0; url=${redirectPath}" />
-    <title>Ouverture de la session Privalyse</title>
+    <title>Ouverture de la session Prydena</title>
   </head>
   <body>
     <script>
@@ -4737,7 +4737,7 @@ app.listen(PORT, () => {
   console.log(`Serveur backend demarre sur http://localhost:${PORT}`);
   console.log(`Dossier Terraform : ${TERRAFORM_DIR}`);
   if (ADMIN_TOKEN_ENABLED) {
-    console.log('Token administrateur Privalyse actif');
+    console.log('Token administrateur Prydena actif');
   } else {
     console.log('Mode sans token admin actif pour cette session');
   }

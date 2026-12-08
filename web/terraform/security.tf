@@ -1,6 +1,6 @@
 resource "openstack_networking_secgroup_v2" "session" {
   name        = "${var.project}-${var.workspace_slug}-sg"
-  description = "Security group isole pour le workspace Privalyse ${var.workspace_slug}"
+  description = "Security group isole pour le workspace Prydena ${var.workspace_slug}"
 }
 
 resource "openstack_networking_secgroup_rule_v2" "openwebui_from_backend" {
