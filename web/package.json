@@ -28,7 +28,7 @@
     "express": "^4.22.1",
     "express-rate-limit": "^8.6.0",
     "helmet": "^8.3.0",
-    "nodemailer": "^9.0.3",
+    "nodemailer": "^10.6.4",
     "otplib": "^13.4.1",
     "pg": "^8.22.0",
     "qrcode": "^1.5.4"
